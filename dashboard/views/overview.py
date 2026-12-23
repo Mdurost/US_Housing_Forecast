@@ -1,0 +1,80 @@
+import streamlit as st
+from dashboard.charts import change_map, forecast_figure, outlook, state_name, state_outlook_table
+from dashboard.common import (
+    DEFAULT_STATES,
+    MONEY,
+    PERCENT_CHANGE,
+    fetch,
+    fetch_history,
+    missing_history_note,
+    money,
+    money_short,
+    month_label,
+    national_label,
+    range_note,
+    selected_tag,
+)
+
+tag = selected_tag()
+forecast, _model, method = fetch("national_forecast", tag)
+history = fetch_history("national_history", tag)
+st.title("US housing price outlook")
+st.caption(f"Forecast based on Realtor.com data through **{month_label(tag)}** · {national_label(method)}")
+
+# ---------------------------------------------------------------- headline numbers
+final = forecast.sort_values("date").iloc[-1]
+c1, c2, c3 = st.columns(3)
+if history is not None:
+    o = outlook(history, forecast)
+    direction = "rise" if o["change_pct"] >= 0 else "fall"
+    c1.metric(f"Typical listing price ({o['current_date']:%b %Y})", money(o["current"]))
+    c2.metric(f"Expected by {o['forecast_date']:%b %Y}", money(o["forecast"]), f"{o['change_pct']:+.1f}%",
+              delta_color="inverse")
+    summary = (f"Typical US listing prices are expected to **{direction} about {abs(o['change_pct']):.1f}%** by "
+               f"{o['forecast_date']:%B %Y}. ")
+else:
+    first = forecast.sort_values("date").iloc[0]
+    c1.metric(f"Forecast for {first['date']:%b %Y}", money(first["median_forecast"]))
+    c2.metric(f"Expected by {final['date']:%b %Y}", money(final["median_forecast"]))
+    summary = f"Typical US listing prices are expected to be about **{money(final['median_forecast'])}** " \
+              f"by {final['date']:%B %Y}. "
+c3.metric("Likely range (10%–90%)", f"{money_short(final['q10'])} – {money_short(final['q90'])}",
+          help=f"{money(final['q10'])} to {money(final['q90'])}")
+st.info(summary + f"The model's likely range for {final['date']:%B %Y} is **{money(final['q10'])}** to "
+        f"**{money(final['q90'])}**.")
+st.caption(range_note(method))
+
+# ------------------------------------------------------- national history + forecast
+st.subheader("Price history and 12-month forecast")
+st.plotly_chart(forecast_figure(history, forecast, "Typical US listing price: actual and forecast"),
+                use_container_width=True, key="national-chart")
+if history is None:
+    missing_history_note()
+
+# ------------------------------------------------------------- single state lookup
+st.subheader("Look up a state")
+state_forecasts = fetch("state_forecasts", tag)
+state_history = fetch_history("state_history", tag)
+states = sorted(state_forecasts["state"].unique(), key=state_name)
+default = next((s for s in DEFAULT_STATES if s in states), states[0])
+state = st.selectbox("State", states, index=states.index(default), format_func=state_name, key="overview-state")
+one_history = state_history[state_history["state"] == state] if state_history is not None else None
+one_forecast = state_forecasts[state_forecasts["state"] == state]
+st.plotly_chart(forecast_figure(one_history, one_forecast, f"{state_name(state)}: actual and forecast"),
+                use_container_width=True, key="state-chart")
+
+# ------------------------------------------------------------------- map + tables
+if state_history is None:
+    missing_history_note()
+    st.stop()
+st.subheader("Where are prices heading?")
+table = state_outlook_table(state_history, state_forecasts)
+st.plotly_chart(change_map(table), use_container_width=True, key="change-map")
+
+columns = ["State", "Current median", "Forecast median", "Change %"]
+config = {"Current median": MONEY, "Forecast median": MONEY, "Change %": PERCENT_CHANGE}
+rising, falling = st.columns(2)
+rising.markdown("**Biggest expected increases**")
+rising.dataframe(table.head(5)[columns], hide_index=True, column_config=config, use_container_width=True)
+falling.markdown("**Biggest expected decreases**")
+falling.dataframe(table.tail(5).iloc[::-1][columns], hide_index=True, column_config=config, use_container_width=True)

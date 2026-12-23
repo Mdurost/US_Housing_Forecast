@@ -1,0 +1,5 @@
+# Dashboard-only dependencies (no PyTorch): it reads everything from the forecast API.
+streamlit==1.67.0
+plotly==7.1.0
+httpx==0.28.1
+pandas==3.0.2
