@@ -55,10 +55,12 @@ def build_model(training: TimeSeriesDataSet, config: Config) -> TemporalFusionTr
     return model
 
 
-def build_trainer(config: Config, extra_loggers: list | None = None) -> tuple[pl.Trainer, ModelCheckpoint]:
+def build_trainer(
+    config: Config, extra_loggers: list | None = None, checkpoint_dir: Path | None = None
+) -> tuple[pl.Trainer, ModelCheckpoint]:
     t = config.trainer
     checkpoint = ModelCheckpoint(
-        dirpath=config.resolve(config.paths.checkpoint_dir),
+        dirpath=checkpoint_dir or config.resolve(config.paths.checkpoint_dir),
         filename="best-tft-{epoch}-{val_loss:.4f}",
         monitor="val_loss",
         mode="min",
@@ -85,6 +87,22 @@ def build_trainer(config: Config, extra_loggers: list | None = None) -> tuple[pl
         logger=loggers,
     )
     return trainer, checkpoint
+
+
+def build_refit_trainer(config: Config, epochs: int, extra_loggers: list | None = None) -> pl.Trainer:
+    """Trainer for the full-data refit: a fixed epoch count, no validation and no early stopping."""
+    t = config.trainer
+    return pl.Trainer(
+        max_epochs=epochs,
+        accelerator=resolve_accelerator(t.accelerator),
+        enable_model_summary=False,
+        enable_checkpointing=False,
+        gradient_clip_val=t.gradient_clip_val,
+        limit_train_batches=t.limit_train_batches,
+        limit_val_batches=0,
+        callbacks=[LearningRateMonitor()],
+        logger=[TensorBoardLogger(config.resolve(config.paths.log_dir), name="refit"), *(extra_loggers or [])],
+    )
 
 
 def _relocate_metrics(value: Any, device: torch.device) -> None:

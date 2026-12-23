@@ -26,7 +26,8 @@ dependencies = [
 
 [project.optional-dependencies]
 tune = ["optuna>=4.0", "optuna-integration>=4.0", "statsmodels>=0.14"]
-api = ["fastapi>=0.110", "uvicorn>=0.30", "httpx>=0.27"]
+api = ["fastapi>=0.110", "uvicorn>=0.30", "httpx>=0.27", "prometheus-client>=0.20"]
+dashboard = ["streamlit>=1.40", "plotly>=5.24", "httpx>=0.27"]
 notebooks = ["matplotlib>=3.8", "seaborn>=0.13", "ipykernel>=6.29"]
 dev = ["pytest>=8.0", "ruff>=0.6"]
 
@@ -38,6 +39,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 markers = ["slow: trains a tiny model end to end (deselect with -m 'not slow')"]
 filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]
 

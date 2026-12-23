@@ -212,7 +212,7 @@ def _check_target_cleaning(df: pd.DataFrame, config: Config, report: ValidationR
     rules = config.features.target_cleaning
     if not rules:
         return
-    county = prepare_county_frame(df, config, None)
+    county = prepare_county_frame(df.reset_index(drop=True), config, None)
     if county.empty:
         return
     mask = target_cleaning_mask(county, config.features.target, rules)

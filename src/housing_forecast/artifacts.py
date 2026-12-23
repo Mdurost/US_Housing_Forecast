@@ -7,6 +7,7 @@ import logging
 import pandas as pd
 from pytorch_forecasting import TemporalFusionTransformer
 
+from housing_forecast.calibration import Calibration
 from housing_forecast.config import Config
 from housing_forecast.features import FeatureSpec, fit_features, transform_features
 from housing_forecast.modeling import load_model
@@ -24,6 +25,20 @@ def check_model_compatibility(model: TemporalFusionTransformer, spec: FeatureSpe
             f"Missing: {sorted(set(expected) - set(actual))}; "
             f"unexpected: {sorted(set(actual) - set(expected))}. Retrain the model."
         )
+
+
+def load_calibration(artifacts: ModelArtifacts) -> Calibration | None:
+    return Calibration.load(artifacts.calibration)
+
+
+def load_eval_model_and_frame(
+    raw: pd.DataFrame, config: Config, artifacts: ModelArtifacts
+) -> tuple[TemporalFusionTransformer, FeatureSpec, pd.DataFrame]:
+    """The bundle's evaluation model (never trained on its test year) with its own feature spec."""
+    model = load_model(artifacts.eval_checkpoint)
+    spec = FeatureSpec.load(artifacts.eval_feature_spec)
+    check_model_compatibility(model, spec)
+    return model, spec, transform_features(raw, spec, config)
 
 
 def load_model_and_frame(

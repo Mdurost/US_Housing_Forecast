@@ -9,7 +9,9 @@ import numpy as np
 import pandas as pd
 from pytorch_forecasting import TemporalFusionTransformer
 
+from housing_forecast.calibration import Calibration, apply_calibration
 from housing_forecast.config import Config
+from housing_forecast.evaluate import interval_quantiles, national_weights, quantile_position
 from housing_forecast.features import FeatureSpec, holiday_month_flags, time_index
 from housing_forecast.modeling import resolve_accelerator
 
@@ -53,8 +55,50 @@ def _quantile_column(q: float) -> str:
     return "median_forecast" if np.isclose(q, 0.5) else f"q{round(q * 100):02d}"
 
 
+def _calibrate(frame: pd.DataFrame, config: Config, calibration: Calibration | None, national: bool) -> pd.DataFrame:
+    """Widen the reported central interval; other quantiles are left as the model produced them."""
+    lower, upper = (_quantile_column(q) for q in interval_quantiles(config))
+    if calibration is None or not {lower, upper, "median_forecast"} <= set(frame.columns):
+        return frame
+    names = {lower: "lower", upper: "upper", "median_forecast": "median"}
+    return apply_calibration(frame.rename(columns=names), calibration, national).rename(
+        columns={v: k for k, v in names.items()}
+    )
+
+
+def assemble_forecast(
+    state: pd.DataFrame,
+    weights: pd.Series,
+    last_date: pd.Timestamp,
+    config: Config,
+    calibration: Calibration | None = None,
+) -> Forecast:
+    """Turn raw state quantiles (``state``, ``horizon``, one column per quantile) into the published tables.
+
+    The national figure weights states by ``weights`` and has its own interval calibration.
+    """
+    values = [c for c in state.columns if c not in ("state", "horizon")]
+    missing = set(state["state"]) - set(weights.index)
+    if missing:
+        raise ValueError(f"No national weights for states {sorted(missing)}.")
+    weighted = state[values].mul(state["state"].map(weights), axis=0).assign(horizon=state["horizon"])
+    national = weighted.groupby("horizon")[values].sum().div(weights[state["state"].unique()].sum()).reset_index()
+
+    def finish(frame: pd.DataFrame, is_national: bool) -> pd.DataFrame:
+        frame = _calibrate(frame, config, calibration, is_national)
+        frame["date"] = [last_date + pd.DateOffset(months=int(h)) for h in frame["horizon"]]
+        keys = ["date"] if is_national else ["state", "date"]
+        return frame[[*keys, *values]].sort_values(keys).reset_index(drop=True)
+
+    return Forecast(state=finish(state.copy(), False), national=finish(national, True), last_observed_date=last_date)
+
+
 def forecast(
-    model: TemporalFusionTransformer, frame: pd.DataFrame, spec: FeatureSpec, config: Config
+    model: TemporalFusionTransformer,
+    frame: pd.DataFrame,
+    spec: FeatureSpec,
+    config: Config,
+    calibration: Calibration | None = None,
 ) -> Forecast:
     horizon = config.dataset.max_prediction_length
     data = build_future_frame(frame, spec, config.dataset.max_encoder_length, horizon)
@@ -71,26 +115,12 @@ def forecast(
     if len(states) != predictions.shape[0]:
         raise ValueError(f"State count ({len(states)}) != prediction rows ({predictions.shape[0]}).")
 
-    model_quantiles = list(model.loss.quantiles)
-    last_date = frame["date"].max()
-    future_dates = pd.date_range(last_date + pd.DateOffset(months=1), periods=horizon, freq="MS")
-
-    state_rows = {
-        "state": np.repeat(states, horizon),
-        "date": np.tile(future_dates, len(states)),
-    }
+    state = pd.DataFrame({"state": np.repeat(states, horizon), "horizon": np.tile(np.arange(1, horizon + 1), len(states))})
     for q in config.forecast.quantiles_to_report:
-        q_idx = int(np.argmin([abs(mq - q) for mq in model_quantiles]))
-        state_rows[_quantile_column(q)] = predictions[:, :, q_idx].reshape(-1)
-    state_df = pd.DataFrame(state_rows)
+        state[_quantile_column(q)] = predictions[:, :, quantile_position(model, q)].reshape(-1)
 
-    # Unweighted mean of state forecasts, matching the notebook's national view.
-    value_columns = [c for c in state_df.columns if c not in ("state", "date")]
-    national_df = state_df.groupby("date", as_index=False)[value_columns].mean()
-    logger.info(
-        "Forecast %d states | %s - %s",
-        len(states),
-        future_dates[0].strftime("%b %Y"),
-        future_dates[-1].strftime("%b %Y"),
-    )
-    return Forecast(state=state_df, national=national_df, last_observed_date=last_date)
+    weights = national_weights(frame, int(frame["time_idx"].max()), config.forecast.national_weighting)
+    result = assemble_forecast(state, weights, frame["date"].max(), config, calibration)
+    logger.info("Forecast %d states for the %d months after %s", len(states), horizon,
+                result.last_observed_date.strftime("%b %Y"))
+    return result

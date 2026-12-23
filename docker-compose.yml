@@ -32,7 +32,7 @@ services:
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@airflow-db/airflow
       AIRFLOW__CORE__EXECUTOR: LocalExecutor
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
-      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "False"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "True"
       AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: ${AIRFLOW_USERNAME:-admin}:admin
       AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/simple_auth_manager_passwords.json
       AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?set AIRFLOW_JWT_SECRET in .env}
@@ -41,6 +41,14 @@ services:
       MLFLOW_TRACKING_URI: sqlite:////app/mlruns/mlflow.db
       HOUSING_FORECAST_SCHEDULE: ${HOUSING_FORECAST_SCHEDULE:-0 6 15 * *}
       HOUSING_FORECAST_CLI_ARGS: ${HOUSING_FORECAST_CLI_ARGS:-}
+      # Failure alerts (see .env.example). Empty ALERT_EMAIL disables them.
+      ALERT_EMAIL: ${ALERT_EMAIL:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     volumes:
       - ./airflow/start.sh:/opt/airflow/start.sh:ro
       - ./airflow/dags:/opt/airflow/dags:ro
@@ -70,11 +78,25 @@ services:
       AIRFLOW_USERNAME: ${AIRFLOW_USERNAME:-admin}
       AIRFLOW_PASSWORD: ${AIRFLOW_PASSWORD}
       AIRFLOW_DAG_ID: housing_forecast_monthly
+      # Hardening (see .env.example)
+      LOG_FORMAT: json
+      HOUSING_FORECAST_RATE_LIMIT: ${HOUSING_FORECAST_RATE_LIMIT:-120/minute}
+      HOUSING_FORECAST_PIPELINE_RATE_LIMIT: ${HOUSING_FORECAST_PIPELINE_RATE_LIMIT:-10/minute}
+      HOUSING_FORECAST_CORS_ORIGINS: ${HOUSING_FORECAST_CORS_ORIGINS:-}
+      HOUSING_FORECAST_DOCS_ENABLED: ${HOUSING_FORECAST_DOCS_ENABLED:-true}
+      HOUSING_FORECAST_METRICS_TOKEN: ${HOUSING_FORECAST_METRICS_TOKEN:-}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
     volumes:
       - ${HOUSING_FORECAST_HOST_DIR:-.}/models:/app/models:ro
       - ${HOUSING_FORECAST_HOST_DIR:-.}/outputs:/app/outputs:ro
     ports:
       - "8000:8000"
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      resources:
+        limits: {cpus: "1.0", memory: 1g}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 15s
@@ -82,5 +104,88 @@ services:
       retries: 5
     restart: unless-stopped
 
+  dashboard:
+    build:
+      context: .
+      dockerfile: dashboard/Dockerfile
+    image: housing-forecast-dashboard:latest
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      HOUSING_FORECAST_API_URL: http://api:8000
+      DASHBOARD_CACHE_TTL: ${DASHBOARD_CACHE_TTL:-300}
+    ports:
+      - "8501:8501"
+    read_only: true
+    tmpfs: [/tmp, /home/app]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      resources:
+        limits: {cpus: "1.0", memory: 768m}
+    restart: unless-stopped
+
+  # ---- Monitoring (optional): docker compose --profile monitoring up -d
+  # Prometheus, Alertmanager, and Grafana are bound to localhost only (no auth on the first two).
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    profiles: [monitoring]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on: [api]
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.0
+    profiles: [monitoring]
+    entrypoint: ["sh", "/etc/alertmanager/entrypoint.sh"]
+    environment:
+      ALERT_EMAIL: ${ALERT_EMAIL:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    volumes:
+      - ./monitoring/alertmanager/entrypoint.sh:/etc/alertmanager/entrypoint.sh:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.3.1
+    profiles: [monitoring]
+    # Refuse to start with Grafana's insecure default admin password.
+    entrypoint:
+      - sh
+      - -c
+      - '[ -n "$${GF_SECURITY_ADMIN_PASSWORD}" ] || { echo "Set GRAFANA_ADMIN_PASSWORD in .env" >&2; exit 1; }; exec /run.sh'
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/housing-forecast.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on: [prometheus]
+    restart: unless-stopped
+
 volumes:
   airflow-db:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:

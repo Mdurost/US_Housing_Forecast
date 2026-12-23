@@ -57,19 +57,24 @@ class Tracker:
             self._client = MlflowClient(tracking_uri=self.tracking_uri)
         return self._client
 
-    def experiment_id(self) -> str:
+    def experiment_id(self, name: str | None = None) -> str:
         t = self.config.tracking
-        experiment = self.client.get_experiment_by_name(t.experiment_name)
+        name = name or t.experiment_name
+        experiment = self.client.get_experiment_by_name(name)
         if experiment is not None:
             return experiment.experiment_id
         artifact_location = self.config.resolve(t.artifact_location).as_uri()
-        return self.client.create_experiment(t.experiment_name, artifact_location=artifact_location)
+        if name != t.experiment_name:
+            artifact_location = f"{artifact_location}/{name}"
+        return self.client.create_experiment(name, artifact_location=artifact_location)
 
-    def start_run(self, run_name: str, tags: dict[str, Any] | None = None) -> str | None:
+    def start_run(
+        self, run_name: str, tags: dict[str, Any] | None = None, experiment_name: str | None = None
+    ) -> str | None:
         if not self.enabled:
             return None
         run = self.client.create_run(
-            self.experiment_id(),
+            self.experiment_id(experiment_name),
             run_name=run_name,
             tags={k: str(v) for k, v in (tags or {}).items()},
         )
@@ -134,8 +139,8 @@ class Tracker:
             self.log_artifact(run_id, path, artifact_path)
         return True
 
-    def lightning_logger(self, run_id: str | None):
-        """Lightning logger that streams per-epoch metrics into ``run_id``."""
+    def lightning_logger(self, run_id: str | None, prefix: str = ""):
+        """Lightning logger that streams per-epoch metrics into ``run_id``, optionally prefixed."""
         if not (self.enabled and run_id):
             return None
         from lightning.pytorch.loggers import MLFlowLogger
@@ -144,6 +149,7 @@ class Tracker:
             experiment_name=self.config.tracking.experiment_name,
             tracking_uri=self.tracking_uri,
             run_id=run_id,
+            prefix=prefix,
         )
 
     def register_champion(self, run_id: str | None, description: str = "") -> str | None:

@@ -19,6 +19,9 @@ class PathsConfig:
     model_checkpoint: Path = Path("models/tft_housing.ckpt")
     feature_spec: Path = Path("models/feature_spec.json")
     model_card: Path = Path("models/model_card.json")
+    eval_checkpoint: Path = Path("models/tft_housing_eval.ckpt")
+    eval_feature_spec: Path = Path("models/feature_spec_eval.json")
+    calibration: Path = Path("models/calibration.json")
     candidate_dir: Path = Path("models/candidate")
     archive_dir: Path = Path("models/archive")
     checkpoint_dir: Path = Path("checkpoints")
@@ -35,6 +38,7 @@ class IngestConfig:
     mortgage_min_date: str = "2016-01-01"
     include_housing_starts: bool = False
     economic_month_fills: dict[str, str] = field(default_factory=dict)
+    census_release_month: int = 6
 
 
 @dataclass
@@ -48,6 +52,17 @@ class FeaturesConfig:
     )
     excluded_unknown_reals: list[str] = field(
         default_factory=lambda: ["year", "time_idx", "quality_flag", "cbsa_code"]
+    )
+    aggregation: str = "listing_weighted"
+    weight_column: str = "active_listing_count"
+    target_cleaning: dict[str, float] | None = field(
+        default_factory=lambda: {
+            "min_listings": 5,
+            "min_price": 10_000,
+            "max_price": 20_000_000,
+            "max_ratio_to_trailing_median": 3.0,
+            "quality_flag_weight": 0.25,
+        }
     )
 
 
@@ -80,6 +95,7 @@ class TrainerConfig:
     gradient_clip_val: float = 0.15761934729549992
     early_stopping_patience: int = 10
     early_stopping_min_delta: float = 1e-4
+    refit_on_full_data: bool = True
 
 
 @dataclass
@@ -105,6 +121,8 @@ class TuningConfig:
 @dataclass
 class ForecastConfig:
     quantiles_to_report: list[float] = field(default_factory=lambda: [0.1, 0.5, 0.9])
+    interval_coverage: float = 0.8
+    national_weighting: str = "listings"
 
 
 @dataclass
@@ -121,7 +139,51 @@ class TrackingConfig:
 class PromotionConfig:
     metric: str = "MASE"
     baseline_model: str | None = "Seasonal naive (12-month)"
-    min_improvement: float = 0.0
+    min_improvement: float = 0.02
+    min_improvement_vs_baseline: float = 0.0
+
+
+@dataclass
+class ValidationConfig:
+    required_columns: list[str] = field(
+        default_factory=lambda: ["date", "county_fips", "state", "median_listing_price"]
+    )
+    critical_columns: list[str] = field(
+        default_factory=lambda: [
+            "median_listing_price",
+            "active_listing_count",
+            "median_days_on_market",
+            "new_listing_count",
+            "pending_listing_count",
+            "median_listing_price_per_square_foot",
+        ]
+    )
+    max_critical_missing_fraction: float = 0.2
+    min_states_latest_month: int = 51
+    max_row_drop_fraction: float = 0.2
+    target_min: float = 10_000
+    target_max: float = 50_000_000
+    max_target_out_of_range_fraction: float = 0.01
+    max_staleness_months: int = 6
+    warn_staleness_months: int = 3
+    warn_state_price_change: float = 0.3
+    warn_missing_increase: float = 0.25
+    warn_target_cleaned_fraction: float = 0.1
+
+
+@dataclass
+class AccuracyConfig:
+    lookback_months: int = 12
+    min_observations: int = 50
+    min_skill_vs_seasonal_naive: float | None = 0.0
+    min_interval_coverage: float | None = 0.65
+    max_mape: float | None = None
+
+
+@dataclass
+class BacktestConfig:
+    origins: int = 4
+    spacing_months: int = 3
 
 
 @dataclass
@@ -138,6 +200,9 @@ class Config:
     forecast: ForecastConfig = field(default_factory=ForecastConfig)
     tracking: TrackingConfig = field(default_factory=TrackingConfig)
     promotion: PromotionConfig = field(default_factory=PromotionConfig)
+    validation: ValidationConfig = field(default_factory=ValidationConfig)
+    accuracy: AccuracyConfig = field(default_factory=AccuracyConfig)
+    backtest: BacktestConfig = field(default_factory=BacktestConfig)
     project_root: Path = field(default_factory=Path.cwd)
 
     def resolve(self, path: Path | str) -> Path:
@@ -160,6 +225,9 @@ _SECTIONS: dict[str, type] = {
     "forecast": ForecastConfig,
     "tracking": TrackingConfig,
     "promotion": PromotionConfig,
+    "validation": ValidationConfig,
+    "accuracy": AccuracyConfig,
+    "backtest": BacktestConfig,
 }
 
 

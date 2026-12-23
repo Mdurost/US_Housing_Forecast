@@ -18,7 +18,7 @@ USER airflow
 COPY --chown=airflow:0 requirements.txt /tmp/requirements.txt
 RUN python -m venv "${HOUSING_FORECAST_VENV}" \
  && "${HOUSING_FORECAST_VENV}/bin/pip" install "torch==2.11.0" --index-url "${TORCH_INDEX_URL}" \
- && grep -vE '^(-e |pytest|ruff|ipykernel)' /tmp/requirements.txt > /tmp/requirements.pipeline.txt \
+ && grep -vE '^(-e |pytest|ruff|ipykernel|streamlit|plotly)' /tmp/requirements.txt > /tmp/requirements.pipeline.txt \
  && "${HOUSING_FORECAST_VENV}/bin/pip" install -r /tmp/requirements.pipeline.txt
 
 # /app is the pipeline's project root: pyproject.toml + configs/ here, data/models/outputs/mlruns mounted.

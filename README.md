@@ -26,9 +26,12 @@ US_Housing_Forecast/
 ├── pyproject.toml                    # Package metadata, dependencies, `housing-forecast` CLI entry point
 ├── requirements.txt                  # Pinned, tested versions (installs this package in editable mode)
 ├── Dockerfile, .dockerignore         # Container image for the pipeline + API (CPU default, GPU via build arg)
-├── docker-compose.yml, .env.example  # Airflow (scheduler) + Postgres + FastAPI service
+├── docker-compose.yml, .env.example  # Airflow + Postgres + FastAPI + Streamlit (+ optional monitoring profile)
 ├── airflow/                          # Airflow image, startup script, and the monthly DAG
-├── .github/workflows/ci.yml          # CI: lint, tests, Docker build, Airflow DAG validation
+├── dashboard/                        # Streamlit dashboard (app.py, views/, API client, charts, Dockerfile)
+├── monitoring/                       # Prometheus config + alert rules, Alertmanager, Grafana dashboard
+├── .streamlit/config.toml            # Dashboard theme and server settings
+├── .github/workflows/ci.yml          # CI: lint, tests, Docker images, monitoring configs, Airflow DAG
 ├── LICENSE
 ├── configs/default.yaml              # All paths, data sources, and hyperparameters
 ├── src/housing_forecast/             # Production pipeline (importable package + CLI)
@@ -41,7 +44,7 @@ US_Housing_Forecast/
 │   ├── train.py | evaluate.py | predict.py | tune.py
 │   ├── artifacts.py                  # Load model + matching feature spec
 │   └── cli.py                        # `housing-forecast <command>`
-├── tests/                            # pytest suite (unit + end-to-end smoke test)
+├── tests/                            # pytest suite (unit, API, dashboard, end-to-end smoke tests)
 ├── data_sourcing_and_cleaning.ipynb  # Exploratory version of the ingest/clean steps
 ├── TFT.ipynb                         # EDA, interpretation, and plots
 ├── data/
@@ -56,7 +59,7 @@ US_Housing_Forecast/
 │   ├── model_card.json               # Provenance: data hash, git commit, metrics, MLflow run id
 │   ├── candidate/                    # Latest trained model awaiting `promote` (git-ignored)
 │   └── archive/<timestamp>/          # Previous champions, for rollback (git-ignored)
-├── outputs/                          # Forecasts, evaluation metrics, promotion reports (git-ignored)
+├── outputs/                          # Forecasts, evaluation, validation and accuracy reports (git-ignored)
 ├── mlflow.db, mlruns/                # MLflow tracking store and run artifacts (git-ignored)
 ├── checkpoints/                      # ModelCheckpoint output (best-tft-{epoch}-{val_loss}.ckpt)
 └── lightning_logs/                   # TensorBoard logs
@@ -116,24 +119,57 @@ For a CUDA build of PyTorch, install it first from the PyTorch index (e.g. `pip 
 
 ### Pipeline (CLI)
 ```bash
-housing-forecast ingest     # download sources -> data/raw/<date>/ snapshot -> data/processed/...csv
+housing-forecast ingest     # download -> validate -> data/processed/...csv (not saved if validation fails)
+housing-forecast validate   # validate the processed dataset -> outputs/validation/validation_<YYYY-MM>.json
 housing-forecast train      # train a candidate -> models/candidate/ (tracked as an MLflow run)
 housing-forecast promote    # candidate vs baseline vs champion -> promote if better
 housing-forecast evaluate   # hold-out metrics vs baselines -> outputs/evaluation/metrics_<YYYY-MM>.csv
 housing-forecast predict    # champion forecasts -> outputs/forecasts/{state,national}_forecast_<YYYY-MM>.csv
+housing-forecast accuracy   # score past forecasts vs actuals -> outputs/accuracy/
 housing-forecast tune       # LR finder + Optuna search (slow) -> outputs/tuning/<study>_best_params.yaml
 
-housing-forecast run                 # ingest -> train -> promote -> predict
-housing-forecast run --skip-ingest   # reuse the existing processed dataset
+housing-forecast run                 # ingest -> train -> promote -> predict -> accuracy
+housing-forecast run --skip-ingest   # validate the existing processed dataset instead of downloading
 ```
 `python -m housing_forecast ...` is equivalent. Useful options:
 - `--config path/to/config.yaml` to use another config file.
 - `--set key.path=value` (repeatable) to override any config value, e.g. `--set trainer.max_epochs=5 --set trainer.accelerator=cpu`.
 - `ingest --from-snapshot data/raw/2026-11-11` rebuilds the dataset from a saved snapshot without downloading.
+- `ingest --no-validate` saves the dataset even if validation fails (emergency use only).
 - `evaluate --candidate` scores the candidate instead of the champion.
 - `promote --force` (or `run --force`) promotes even when the gate rejects the candidate.
+- `accuracy --no-fail` reports threshold breaches without failing.
+
+`validate` and `accuracy` exit with code **2** when a blocking check fails. In Airflow that fails the task and sends the alert email.
 
 `train` saves a `feature_spec.json` next to the checkpoint. It records the correlated columns that were dropped, the imputation medians, the missingness indicators, and the `time_idx` origin. `evaluate` and `predict` apply that same spec to new data, so inference always matches training. Checkpoints created by the notebooks have no spec, so the spec is refit and checked against the feature list stored in the checkpoint.
+
+### Data validation
+`ingest` validates the new county × month panel **before** writing it, so a broken download never replaces the last good dataset. The Airflow `validate` task re-checks the dataset that `train` will use, including when `skip_ingest=true`. Thresholds are in the `validation:` section of `configs/default.yaml`.
+
+| Check | Severity | Rule (default) |
+|---|---|---|
+| `required_columns` | error | `date`, `county_fips`, `state`, `median_listing_price` present |
+| `champion_features_present` | error | every covariate the champion model was trained on still exists in the source data |
+| `dates_parseable`, `no_future_dates`, `unique_county_month` | error | valid dates, none after the current month, no duplicate county-months |
+| `data_freshness` | error | newest month at most 6 months old (warning above 3) |
+| `states_in_latest_month` | error | all 51 states (incl. DC) present |
+| `latest_month_row_count` | error | rows drop at most 20% vs the previous month |
+| `critical_columns_populated` | error | core Realtor.com columns at most 20% missing in the latest month |
+| `target_in_range` | error | at most 1% of latest-month prices outside $10k–$50M |
+| `state_price_changes` | warning | state mean price moves more than 30% month-over-month |
+| `missingness_increase` | warning | a column's missing fraction rises more than 25 points month-over-month |
+| `new_data_since_champion` | warning | the newest month is later than the champion's training data |
+
+Some columns are routinely sparse. Census columns lag about a year, and Realtor.com "hotness" columns are about 50% populated; these trigger warnings at most, never errors.
+
+### Forecast accuracy over time
+Every `predict` saves a dated forecast. `housing-forecast accuracy` (an Airflow task that runs right after `validate`) joins **all** saved forecasts with the actual state prices that have arrived since. It writes:
+- `outputs/accuracy/forecast_accuracy.csv`: one row per state × month forecast, with the actual price, error, % error, whether the actual fell inside the q10–q90 range, the forecast horizon (1–12 months), and the model version that made it.
+- `outputs/accuracy/accuracy_summary.json`: MAPE, MAE, bias, range coverage, and skill vs persistence and seasonal-naive. It covers all forecasts, recent ones, each forecast month and each horizon.
+- An MLflow run in the `us-housing-tft-monitoring` experiment, with `mape_hNN` per-horizon metrics, so the trend shows up in the MLflow UI.
+
+Forecasts made in the last `accuracy.lookback_months` (12) are checked against thresholds once at least `min_observations` (50) state-months have actuals. The task fails, and an alert email goes out, if realized MAPE exceeds `max_mape` (6%) or q10–q90 coverage falls below `min_interval_coverage` (50%; the nominal value is 80%). Actuals use the latest Realtor.com data, including its revisions to past months.
 
 ### Model promotion (candidate → champion)
 `train` never overwrites the production model. It writes `models/candidate/`. `promote` scores the candidate and the current champion on the same latest 12-month hold-out window. It promotes the candidate only if its MASE (`promotion.metric`):
@@ -165,53 +201,115 @@ pytest -m "not slow" # skip the smoke tests
 
 ### Continuous integration
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and on pull requests into `main`:
-1. **lint:** `ruff check src tests`
-2. **test:** installs CPU PyTorch plus `requirements.txt`, then runs the unit tests and the end-to-end smoke tests (train → promote → predict with MLflow tracking, on synthetic data).
-3. **docker:** after lint and test pass, builds the image and checks that the CLI and package imports work inside it.
-4. **airflow-dag:** builds the Airflow image and checks that the DAG imports and has the expected ingest → train → promote → predict order.
+1. **lint:** `ruff check src tests dashboard airflow`
+2. **test:** installs CPU PyTorch plus `requirements.txt`, then runs the unit tests and the end-to-end smoke tests: train → promote → predict with MLflow tracking, the API, and the dashboard (rendered with Streamlit's `AppTest` against a live API).
+3. **docker:** builds the image, then starts the API server inside it read-only and checks `/v1/health`, `/metrics` and `/v1/ready`. This catches missing runtime dependencies.
+4. **dashboard:** builds the dashboard image and waits for its health check.
+5. **monitoring-config:** validates the Prometheus config and alert rules (`promtool`), the rendered Alertmanager config with and without email (`amtool`), and the Grafana dashboard JSON.
+6. **airflow-dag:** builds the Airflow image and checks that the DAG imports and has the expected task graph (ingest → validate → train → promote → predict, plus accuracy).
 
-### Scheduled pipeline (Airflow) + API (FastAPI)
+### Scheduled pipeline (Airflow) + API (FastAPI) + dashboard (Streamlit)
 `docker compose` runs the production setup:
 
 | Service | URL | Role |
 |---|---|---|
+| `dashboard` | http://localhost:8501 | Public Streamlit dashboard for home buyers (reads the API) |
+| `api` | http://localhost:8000/docs | Serves forecasts, history, model and data-quality info; starts and monitors pipeline runs in Airflow |
 | `airflow` | http://localhost:8080 | Runs DAG `housing_forecast_monthly` on a schedule (default `0 6 15 * *`: 06:00 UTC on the 15th) |
-| `api` | http://localhost:8000/docs | Serves forecasts and model info; starts and monitors pipeline runs in Airflow |
 | `airflow-db` | (internal) | Postgres metadata database for Airflow |
+| `prometheus`, `alertmanager`, `grafana` | localhost:9090 / 9093 / 3000 | Optional monitoring (`--profile monitoring`), see [Monitoring](#monitoring) |
 
 ```powershell
 Copy-Item .env.example .env        # then replace every change-me value
-docker compose up -d --build
+docker compose up -d --build                         # pipeline + API + dashboard
+docker compose --profile monitoring up -d --build    # ... plus Prometheus, Alertmanager, Grafana
 ```
-The DAG runs each step as its own Airflow task (`ingest → train → promote → predict`), with its own retries, timeouts and logs. The steps call the `housing-forecast` CLI from a separate Python environment inside the Airflow image, so the pipeline's pinned packages never conflict with Airflow's. Trigger options: `skip_ingest` and `force_promote` (true/false). Only one run executes at a time; later triggers queue behind it.
+The DAG runs each step as its own Airflow task (`ingest → validate → train → promote → predict`, with `accuracy` running after `validate` alongside training), with its own retries, timeouts and logs. The steps call the `housing-forecast` CLI from a separate Python environment inside the Airflow image, so the pipeline's pinned packages never conflict with Airflow's. Trigger options: `skip_ingest` and `force_promote` (true/false). Only one run executes at a time; later triggers queue behind it.
 
-> **First start:** even with `catchup=False`, Airflow immediately runs the most recent missed schedule slot (e.g. the 15th of the current month). Expect a full run, including download and training, right after the first `docker compose up`. To avoid it, pause the DAG in the UI before it starts, or set `AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=True`.
+> **First start:** the DAG is created **paused** (`is_paused_upon_creation=True` and `AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=True`), so `docker compose up` doesn't start any runs. While it's paused, `POST /pipeline/runs` returns 409. Unpause it in the Airflow UI when you're ready to go live. On unpause, Airflow immediately runs the most recent missed schedule slot (e.g. the 15th of the current month): a full download, train, promote and predict. To run only on demand, with no schedule and no catch-up run, set `HOUSING_FORECAST_SCHEDULE=none` in `.env`.
+
+**Failure alerts:** when `ALERT_EMAIL` is set in `.env`, any task that still fails after its retries sends an email. It gives the task, run, try number, run options, error, and a link to the Airflow log. Mail goes through the SMTP server configured by `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY` (`starttls`/`ssl`/`none`), `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`. `airflow/start.sh` turns these into Airflow's `smtp_default` connection. Use an app password or a sending service (Gmail app password, SendGrid, Mailgun, …); never your main account password. After changing these settings, apply them with `docker compose up -d airflow`.
 
 All services share `data/`, `models/`, `outputs/` and `mlruns/` from the host (or from `HOUSING_FORECAST_HOST_DIR`). The API mounts `models/` and `outputs/` read-only.
 
-**API endpoints**
+**API endpoints** (versioned under `/v1`; the old unversioned paths still work but return `Deprecation: true` and a `Link` to the `/v1` path)
 
 | Method & path | Auth | Description |
 |---|---|---|
-| `GET /health` | — | Service status, latest forecast month, whether Airflow is configured |
-| `GET /forecasts` | — | Available forecast months |
-| `GET /forecasts/{month}/national` | — | National forecast; `{month}` is `YYYY-MM` or `latest` |
-| `GET /forecasts/{month}/states?state=ca&state=tx` | — | State forecasts, optionally filtered |
-| `GET /model` | — | Champion model card (data hash, git commit, holdout metrics, MLflow run) |
-| `GET /evaluation/{month}` | — | Promotion decision and holdout metrics for that data month |
-| `POST /pipeline/runs` | `X-API-Key` | Start a run: `{"skip_ingest": false, "force_promote": false, "note": "..."}` |
-| `GET /pipeline/runs?limit=10` | `X-API-Key` | Recent runs |
-| `GET /pipeline/runs/{run_id}` | `X-API-Key` | Run state plus per-task states |
+| `GET /v1/health` | — | Liveness: service status, latest forecast month, whether Airflow is configured |
+| `GET /v1/ready` | — | Readiness: 200 when a champion model and a forecast exist, otherwise 503 |
+| `GET /v1/forecasts` | — | Available forecast months |
+| `GET /v1/forecasts/{month}/national` | — | National forecast; `{month}` is `YYYY-MM` or `latest` |
+| `GET /v1/forecasts/{month}/states?state=ca&state=tx` | — | State forecasts, optionally filtered |
+| `GET /v1/history/{month}/national?months=60` | — | Actual national prices the forecast was built from |
+| `GET /v1/history/{month}/states?state=ca&months=60` | — | Actual state prices the forecast was built from |
+| `GET /v1/model` | — | Champion model card (data hash, git commit, holdout metrics, MLflow run) |
+| `GET /v1/evaluation/{month}` | — | Promotion decision and holdout metrics for that data month |
+| `GET /v1/validation/{month}` | — | Data validation report (`latest` for the newest) |
+| `GET /v1/accuracy?forecast_month=YYYY-MM` | — | Realized accuracy summary; with `forecast_month`, state-level detail |
+| `POST /v1/pipeline/runs` | `X-API-Key` | Start a run: `{"skip_ingest": false, "force_promote": false, "note": "..."}` |
+| `GET /v1/pipeline/runs?limit=10` | `X-API-Key` | Recent runs |
+| `GET /v1/pipeline/runs/{run_id}` | `X-API-Key` | Run state plus per-task states |
+| `GET /metrics` | optional bearer token | Prometheus metrics (not in the OpenAPI docs) |
 
 ```powershell
 $h = @{ "X-API-Key" = "<HOUSING_FORECAST_API_KEY>" }
-Invoke-RestMethod http://localhost:8000/forecasts/latest/national
-$run = Invoke-RestMethod -Method Post http://localhost:8000/pipeline/runs -Headers $h -ContentType application/json -Body '{"skip_ingest": true}'
-Invoke-RestMethod "http://localhost:8000/pipeline/runs/$([uri]::EscapeDataString($run.run_id))" -Headers $h
+Invoke-RestMethod http://localhost:8000/v1/forecasts/latest/national
+$run = Invoke-RestMethod -Method Post http://localhost:8000/v1/pipeline/runs -Headers $h -ContentType application/json -Body '{"skip_ingest": true}'
+Invoke-RestMethod "http://localhost:8000/v1/pipeline/runs/$([uri]::EscapeDataString($run.run_id))" -Headers $h
 ```
 - **Security:** the trigger endpoints only accept these true/false options, so callers can't pass shell commands or config overrides. Deployment-level CLI options go in `HOUSING_FORECAST_CLI_ARGS` in `.env`. Without `HOUSING_FORECAST_API_KEY`, the pipeline endpoints return 503.
-- **Running the API without Docker:** `housing-forecast serve --port 8000` reads forecasts from the local `outputs/`. Set `AIRFLOW_API_URL`, `AIRFLOW_USERNAME` and `AIRFLOW_PASSWORD` to enable pipeline control.
-- **Forecast metadata:** each `predict` run also writes `outputs/forecasts/forecast_metadata_<YYYY-MM>.json`, recording which model produced the forecast.
+- **Running the API without Docker:** `housing-forecast serve --port 8000` reads forecasts from the local `outputs/`. Set `AIRFLOW_API_URL`, `AIRFLOW_USERNAME` and `AIRFLOW_PASSWORD` to enable pipeline control. Add `--log-format text` for readable local logs.
+- **Forecast files:** each `predict` run also writes `outputs/forecasts/forecast_metadata_<YYYY-MM>.json` (which model produced the forecast) and `state_history_<YYYY-MM>.csv` (the actual prices behind the `/v1/history` endpoints and the dashboard charts).
+
+### API hardening
+| Feature | Behaviour | Setting (`.env`) |
+|---|---|---|
+| Rate limiting | Per client IP, sliding window; returns 429 with `Retry-After`; every response carries `X-RateLimit-Limit`/`-Remaining`. `/health`, `/ready` and `/metrics` are exempt. The pipeline bucket is checked **before** authentication, which slows API-key guessing. | `HOUSING_FORECAST_RATE_LIMIT` (default `120/minute`), `HOUSING_FORECAST_PIPELINE_RATE_LIMIT` (`10/minute`); `off` disables |
+| Client IP behind a proxy | `X-Forwarded-For` is trusted only from listed proxy IPs, so callers can't spoof their IP | `FORWARDED_ALLOW_IPS` (default `127.0.0.1`) |
+| Request IDs | Every response has `X-Request-ID` (a valid upstream ID is reused; anything else is replaced, preventing log injection). It appears in every log line and in 500 responses. | — |
+| Structured logs | One JSON object per line: timestamp, level, logger, request ID, method, path, route template, status, duration (ms), client | `LOG_FORMAT=json` / `text` |
+| Safe errors | Unhandled exceptions are logged with a traceback but return only `{"detail": "Internal server error", "request_id": ...}` | — |
+| Security headers | `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a restrictive CSP, and no `Server` header | — |
+| CORS | Off by default; enable only for specific browser origins | `HOUSING_FORECAST_CORS_ORIGINS` |
+| Docs | `/docs`, `/redoc` and `/openapi.json` can be turned off | `HOUSING_FORECAST_DOCS_ENABLED=false` |
+| Metrics access | Optionally require `Authorization: Bearer <token>` on `/metrics` | `HOUSING_FORECAST_METRICS_TOKEN` |
+| Containers | API and dashboard run as non-root users with read-only filesystems, `no-new-privileges`, and CPU/memory limits | `docker-compose.yml` |
+
+Rate-limit state lives in memory in each API process. If you run several API replicas, enforce the limit at the gateway or reverse proxy, or use a shared store such as Redis.
+
+### Monitoring
+`docker compose --profile monitoring up -d` adds three services, reachable from **localhost only**:
+- **Prometheus** (http://localhost:9090) scrapes the API every 15 s and keeps 30 days of data. It collects HTTP metrics (`http_requests_total`, a `http_request_duration_seconds` histogram by route template, in-flight requests, and rate-limited requests). It also collects **pipeline health** read from the output files: forecast age, champion model version, validation result and warnings, and realized MAPE, coverage and bias.
+- **Alertmanager** (http://localhost:9093) emails alerts to the `ALERT_EMAIL` address through the same `SMTP_*` settings Airflow uses, including a follow-up email when an alert **resolves**.
+- **Grafana** (http://localhost:3000, user `admin`, password `GRAFANA_ADMIN_PASSWORD`) ships a pre-built **Housing Forecast – API & Pipeline** dashboard. Grafana refuses to start without that password.
+
+Alert rules ([`monitoring/prometheus/alerts.yml`](monitoring/prometheus/alerts.yml)):
+
+| Alert | Fires when |
+|---|---|
+| `HousingForecastApiDown` | the API can't be scraped for 2 minutes |
+| `HousingForecastApiHighErrorRate` | more than 5% of requests are 5xx for 10 minutes |
+| `HousingForecastApiSlow` | p95 latency is above 1 s for 10 minutes |
+| `HousingForecastApiRateLimiting` | more than 1 request/s is rejected for 15 minutes |
+| `HousingForecastStale` | the latest forecast is more than 40 days old (a monthly run was missed) |
+| `HousingForecastNoChampionModel` | no production model exists |
+| `HousingForecastDataValidationFailed` | the latest data validation failed |
+| `HousingForecastAccuracyDegraded` | realized accuracy breached its thresholds |
+
+### Dashboard
+A public, read-only [Streamlit](https://streamlit.io) app for first-time home buyers. It only calls the public API endpoints, so it needs no PyTorch and no secrets. Pages:
+- **Overview:** typical US listing price today vs. in 12 months, an 80% likely range, a plain-language summary, a history-plus-forecast chart, a US map of expected changes by state, and the biggest expected increases and decreases.
+- **Compare states:** choose up to 8 states to compare on one chart; per-state charts with ranges; a table of all states; CSV download.
+- **Model & data quality:** model version and holdout accuracy, how accurate past forecasts have been (average error by months ahead, range coverage, bias), and the latest data checks.
+- **About:** method, how to read the range, limitations and disclaimer.
+
+Run it locally against a running API:
+```powershell
+$env:HOUSING_FORECAST_API_URL = "http://localhost:8000"
+streamlit run dashboard/app.py      # http://localhost:8501
+```
+API responses are cached for `DASHBOARD_CACHE_TTL` seconds (default 300), shared across all visitors. That keeps the dashboard well inside the API rate limit; **Refresh data** in the sidebar clears the cache.
 
 ### Docker
 The image packages the CLI with CPU PyTorch by default. Data, models, outputs and the MLflow store are mounted from the host, so results persist after the container exits.

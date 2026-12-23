@@ -27,6 +27,12 @@ STATIC_CATEGORICALS = ["state"]
 KNOWN_CATEGORICALS = ["month", "is_holiday"]
 KNOWN_REALS = ["time_idx"]
 INDICATOR_SUFFIX = "_was_missing"
+# Helper columns carried from county to state level; never model features.
+LISTINGS = "_listings"
+TARGET_WEIGHT = "_target_weight"
+COUNTY_ID = "_county"
+LISTING_WEIGHT = "listing_weight"  # state-level total active listings (national weights)
+HELPER_COLUMNS = {LISTINGS, TARGET_WEIGHT, COUNTY_ID, LISTING_WEIGHT}
 
 
 @dataclass
@@ -43,6 +49,10 @@ class FeatureSpec:
     time_varying_known_categoricals: list[str] = field(default_factory=lambda: list(KNOWN_CATEGORICALS))
     time_varying_known_reals: list[str] = field(default_factory=lambda: list(KNOWN_REALS))
     last_observed_date: str | None = None
+    # Target definition. Defaults reproduce models trained before these options existed.
+    aggregation: str = "mean"
+    target_cleaning: dict[str, float] | None = None
+    holdout_months: int = 12
 
     def save(self, path: Path | str) -> None:
         path = Path(path)
@@ -71,14 +81,22 @@ def holiday_month_flags(dates: pd.Series) -> pd.Series:
     return months.isin(holiday_months).astype("int8").astype(str)
 
 
-def prepare_county_frame(df: pd.DataFrame, config: Config) -> pd.DataFrame:
-    """Stateless county-level preparation: filtering, calendar features, column hygiene."""
-    target = config.features.target
+def prepare_county_frame(
+    df: pd.DataFrame, config: Config, cleaning: dict[str, float] | None = None
+) -> pd.DataFrame:
+    """County-level preparation: filtering, calendar features, column hygiene, target cleaning.
+
+    Adds helper columns ``_listings`` (active listings) and ``_target_weight`` used by
+    :func:`aggregate_to_state`. With ``cleaning`` set, implausible target values become NaN
+    (the county still contributes its covariates) and quality-flagged rows are down-weighted.
+    """
+    feats = config.features
+    target = feats.target
     df = df.sort_values(["state", "date"])
     df = df.dropna(subset=[target]).copy()
     df["date"] = pd.to_datetime(df["date"], errors="coerce")
     df, _ = drop_lag_columns(df)
-    df = df[df["date"] >= pd.Timestamp(config.features.min_date)].copy()
+    df = df[df["date"] >= pd.Timestamp(feats.min_date)].copy()
 
     df["year"] = df["date"].dt.year
     df["month"] = df["date"].dt.month
@@ -89,7 +107,55 @@ def prepare_county_frame(df: pd.DataFrame, config: Config) -> pd.DataFrame:
     df = df.loc[:, ~df.columns.duplicated()]
     df["month"] = df["month"].astype(str)
     df.columns = sanitize_column_names(df.columns)
-    return df.drop(columns=config.features.identifier_columns, errors="ignore")
+
+    weight_column = sanitize_column_names(pd.Index([feats.weight_column]))[0]
+    listings = pd.to_numeric(df[weight_column], errors="coerce") if weight_column in df else pd.Series(1.0, df.index)
+    df[LISTINGS] = listings.fillna(0).clip(lower=0)
+    df[TARGET_WEIGHT] = df[LISTINGS]
+    df[COUNTY_ID] = df["county_fips"].astype(str) if "county_fips" in df else df["state"].astype(str)
+    if cleaning:
+        df = clean_target(df, target, cleaning)
+    return df.drop(columns=feats.identifier_columns, errors="ignore")
+
+
+def target_cleaning_mask(df: pd.DataFrame, target: str, rules: dict[str, float]) -> pd.Series:
+    """True where a county's target value should be treated as missing.
+
+    The outlier test is causal: each value is compared with the same county's median over the
+    previous 12 months, so cleaning a month never depends on later data.
+    """
+    values = df[target]
+    bad = pd.Series(False, index=df.index)
+    if rules.get("min_listings"):
+        bad |= df[LISTINGS] < rules["min_listings"]
+    if rules.get("min_price") is not None:
+        bad |= values < rules["min_price"]
+    if rules.get("max_price") is not None:
+        bad |= values > rules["max_price"]
+    ratio = rules.get("max_ratio_to_trailing_median")
+    if ratio:
+        ordered = df[[COUNTY_ID, "date", target]].sort_values([COUNTY_ID, "date"])
+        previous = ordered.groupby(COUNTY_ID, sort=False)[target].shift(1)
+        trailing = (
+            previous.groupby(ordered[COUNTY_ID], sort=False)
+            .rolling(12, min_periods=3)
+            .median()
+            .reset_index(level=0, drop=True)
+            .reindex(df.index)
+        )
+        relative = values / trailing
+        bad |= (relative > ratio) | (relative < 1 / ratio)
+    return bad
+
+
+def clean_target(df: pd.DataFrame, target: str, rules: dict[str, float]) -> pd.DataFrame:
+    """Treat implausible county target values as missing and down-weight quality-flagged rows."""
+    df = df.copy()
+    df.loc[target_cleaning_mask(df, target, rules), target] = np.nan
+    flag_weight = rules.get("quality_flag_weight")
+    if flag_weight is not None and "quality_flag" in df:
+        df.loc[df["quality_flag"] == 1, TARGET_WEIGHT] *= flag_weight
+    return df
 
 
 def select_correlated_columns(df: pd.DataFrame, threshold: float, target: str) -> list[str]:
@@ -97,7 +163,7 @@ def select_correlated_columns(df: pd.DataFrame, threshold: float, target: str) -
 
     The member with the higher mean absolute correlation to all other features is dropped.
     """
-    protected = {"state", "date", "year", "month", "is_holiday", "time_idx", target}
+    protected = {"state", "date", "year", "month", "is_holiday", "time_idx", target, *HELPER_COLUMNS}
     numeric_columns = [c for c in df.select_dtypes(include=[np.number]).columns if c not in protected]
     corr_matrix = df[numeric_columns].corr().abs()
     upper = corr_matrix.where(np.triu(np.ones(corr_matrix.shape), k=1).astype(bool))
@@ -112,13 +178,48 @@ def select_correlated_columns(df: pd.DataFrame, threshold: float, target: str) -
     return sorted(to_drop)
 
 
-def aggregate_to_state(df: pd.DataFrame) -> pd.DataFrame:
+def aggregate_to_state(df: pd.DataFrame, target: str | None = None, aggregation: str = "mean") -> pd.DataFrame:
+    """County -> state x month. Covariates are averaged; the target follows ``aggregation``.
+
+    ``listing_weighted`` weights each county's median by its active listings (times the
+    quality weight), approximating the state-wide median listing price. State-months whose
+    counties were all cleaned out have no target and are dropped.
+    """
+    helpers = [c for c in (LISTINGS, TARGET_WEIGHT, COUNTY_ID) if c in df.columns]
     agg = {
         column: "mean" if pd.api.types.is_numeric_dtype(df[column]) else "max"
         for column in df.columns
-        if column not in GROUP_COLUMNS
+        if column not in GROUP_COLUMNS and column not in helpers
     }
-    return df.groupby(GROUP_COLUMNS).agg(agg).reset_index()
+    grouped = df.groupby(GROUP_COLUMNS)
+    state = grouped.agg(agg)
+    if LISTINGS in df:
+        state[LISTING_WEIGHT] = grouped[LISTINGS].sum()
+    if target is not None and aggregation == "listing_weighted":
+        valid = df[target].notna()
+        weights = df[TARGET_WEIGHT].where(valid, 0.0)
+        weighted_sum = (df[target].fillna(0) * weights).groupby([df[c] for c in GROUP_COLUMNS]).sum()
+        weight_total = weights.groupby([df[c] for c in GROUP_COLUMNS]).sum()
+        weighted = weighted_sum / weight_total.where(weight_total > 0)
+        state[target] = weighted.fillna(state[target])  # no positive weights -> plain mean
+    elif target is not None and aggregation != "mean":
+        raise ValueError(f"Unknown aggregation {aggregation!r}; expected 'listing_weighted' or 'mean'.")
+    state = state.reset_index()
+    if target is not None:
+        state = state.dropna(subset=[target])
+    return state
+
+
+def state_target_series(
+    raw: pd.DataFrame, config: Config, aggregation: str = "mean", cleaning: dict[str, float] | None = None
+) -> pd.Series:
+    """State x month target values for a given target definition, indexed by (state, date)."""
+    target = config.features.target
+    county = prepare_county_frame(raw, config, cleaning)
+    keep = [*GROUP_COLUMNS, "date", target, LISTINGS, TARGET_WEIGHT]
+    state = aggregate_to_state(county[[c for c in keep if c in county]], target, aggregation)
+    state["state"] = state["state"].astype(str)
+    return state.set_index(["state", "date"])[target].sort_index()
 
 
 def time_index(dates: pd.Series, start_date: pd.Timestamp) -> pd.Series:
@@ -143,7 +244,7 @@ def add_time_index(df: pd.DataFrame, start_date: pd.Timestamp | None = None) -> 
 
 def candidate_unknown_reals(df: pd.DataFrame, config: Config) -> list[str]:
     target = config.features.target
-    excluded = set(config.features.excluded_unknown_reals) | {target}
+    excluded = set(config.features.excluded_unknown_reals) | {target} | HELPER_COLUMNS
     numeric = df.select_dtypes(include=[np.number]).columns
     return [target, *[c for c in numeric if c not in excluded and not c.endswith(INDICATOR_SUFFIX)]]
 
@@ -180,32 +281,63 @@ def apply_imputation(
     return df
 
 
-def fit_features(df: pd.DataFrame, config: Config) -> tuple[pd.DataFrame, FeatureSpec]:
-    """Fit feature state on training data and return the model-ready state x month frame."""
+def fit_features(
+    df: pd.DataFrame,
+    config: Config,
+    holdout_months: int | None = None,
+    reuse: FeatureSpec | None = None,
+) -> tuple[pd.DataFrame, FeatureSpec]:
+    """Fit feature state and return the model-ready state x month frame.
+
+    ``holdout_months`` are excluded from everything learned from data (correlated-column
+    selection, imputation medians, normalizers): the model trains on ``time_idx <=
+    training_cutoff``. Default: one forecast horizon (validation only). ``reuse`` keeps another
+    spec's target definition and feature set (used when refitting the same model on all data).
+    """
     feats = config.features
     target = feats.target
+    horizon = config.dataset.max_prediction_length
+    holdout = horizon if holdout_months is None else holdout_months
+    aggregation = reuse.aggregation if reuse else feats.aggregation
+    cleaning = reuse.target_cleaning if reuse else (dict(feats.target_cleaning) if feats.target_cleaning else None)
 
-    county = prepare_county_frame(df, config)
-    dropped = select_correlated_columns(county, feats.corr_threshold, target)
-    logger.info("Dropping %d highly correlated features (|r| > %.2f)", len(dropped), feats.corr_threshold)
-    state = aggregate_to_state(county.drop(columns=dropped))
+    county = prepare_county_frame(df, config, cleaning)
+    last_month = county["date"].max()
+    cutoff_date = last_month - pd.DateOffset(months=holdout)
+    if reuse:
+        dropped = list(reuse.dropped_correlated_columns)
+    else:
+        # Selection only looks at training months, so held-out data can't influence the features.
+        dropped = select_correlated_columns(county[county["date"] <= cutoff_date], feats.corr_threshold, target)
+        logger.info("Dropping %d highly correlated features (|r| > %.2f)", len(dropped), feats.corr_threshold)
+    state = aggregate_to_state(county.drop(columns=dropped, errors="ignore"), target, aggregation)
     state, start_date = add_time_index(state)
-    training_cutoff = int(state["time_idx"].max() - config.dataset.max_prediction_length)
-
-    base_unknown_reals = candidate_unknown_reals(state, config)
-    impute_columns = [c for c in base_unknown_reals if c != target]
+    training_cutoff = int(time_index(pd.Series([cutoff_date]), start_date).iloc[0])
+    if training_cutoff < config.dataset.min_encoder_length + horizon:
+        raise ValueError(
+            f"Only {training_cutoff + 1} training months remain after holding out {holdout}; "
+            "use more history or a shorter holdout."
+        )
 
     state = state.sort_values(["state", "time_idx"]).reset_index(drop=True)
-    missing_fraction = state[impute_columns].isna().mean()
-    indicator_columns = sorted(
-        f"{c}{INDICATOR_SUFFIX}"
-        for c in impute_columns
-        if missing_fraction[c] >= feats.missing_indicator_threshold
-    )
+    training = state["time_idx"] <= training_cutoff
+    if reuse:
+        impute_columns = list(reuse.impute_columns)
+        indicator_columns = list(reuse.missing_indicator_columns)
+        base_unknown_reals = [c for c in reuse.time_varying_unknown_reals if c not in indicator_columns]
+    else:
+        base_unknown_reals = candidate_unknown_reals(state, config)
+        impute_columns = [c for c in base_unknown_reals if c != target]
+        missing_fraction = state.loc[training, impute_columns].isna().mean()
+        indicator_columns = sorted(
+            f"{c}{INDICATOR_SUFFIX}"
+            for c in impute_columns
+            if missing_fraction[c] >= feats.missing_indicator_threshold
+        )
 
-    # Medians come from forward-filled training rows only, so no validation data leaks in.
+    # Medians come from forward-filled training rows only, so held-out data can't leak in.
     filled = state.groupby("state", sort=False)[impute_columns].ffill()
-    medians = filled.loc[state["time_idx"] <= training_cutoff].median(numeric_only=True)
+    medians = filled.loc[training].median(numeric_only=True)
     unavailable = medians[medians.isna()].index.tolist()
     if unavailable:
         raise ValueError("No observed training values are available for: " + ", ".join(unavailable))
@@ -220,22 +352,30 @@ def fit_features(df: pd.DataFrame, config: Config) -> tuple[pd.DataFrame, Featur
         missing_indicator_columns=indicator_columns,
         time_varying_unknown_reals=base_unknown_reals + indicator_columns,
         last_observed_date=state["date"].max().strftime("%Y-%m-%d"),
+        aggregation=aggregation,
+        target_cleaning=cleaning,
+        holdout_months=holdout,
     )
     state = apply_imputation(state, impute_columns, spec.impute_medians, indicator_columns, target)
     logger.info(
-        "Features fit | %d states | %d unknown reals | %d indicators | training_cutoff=%d",
+        "Features fit | %d states | %d unknown reals | %d indicators | target=%s%s | training_cutoff=%d (holdout %d)",
         state["state"].nunique(),
         len(spec.time_varying_unknown_reals),
         len(indicator_columns),
+        aggregation,
+        " + cleaning" if cleaning else "",
         training_cutoff,
+        holdout,
     )
     return state, spec
 
 
 def transform_features(df: pd.DataFrame, spec: FeatureSpec, config: Config) -> pd.DataFrame:
-    """Apply a previously fitted :class:`FeatureSpec` to new data."""
-    county = prepare_county_frame(df, config)
-    state = aggregate_to_state(county.drop(columns=spec.dropped_correlated_columns, errors="ignore"))
+    """Apply a previously fitted :class:`FeatureSpec` (incl. its target definition) to new data."""
+    county = prepare_county_frame(df, config, spec.target_cleaning)
+    state = aggregate_to_state(
+        county.drop(columns=spec.dropped_correlated_columns, errors="ignore"), spec.target, spec.aggregation
+    )
     state, _ = add_time_index(state, pd.Timestamp(spec.start_date))
     return apply_imputation(
         state,

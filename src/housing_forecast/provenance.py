@@ -12,30 +12,45 @@ from typing import Any
 
 import pandas as pd
 
-from housing_forecast.config import Config
+from housing_forecast.config import Config, PathsConfig
 
 
 @dataclass(frozen=True)
 class ModelArtifacts:
-    """The files that make up one deployable model."""
+    """The files that make up one deployable model.
+
+    ``eval_*`` is the same method trained without the newest year, so it can be scored on data it
+    never saw; ``checkpoint`` is the version refit on all data and used for forecasting.
+    """
 
     checkpoint: Path
     feature_spec: Path
     model_card: Path
+    eval_checkpoint: Path
+    eval_feature_spec: Path
+    calibration: Path
 
     @classmethod
     def champion(cls, config: Config) -> ModelArtifacts:
         p = config.paths
-        return cls(config.resolve(p.model_checkpoint), config.resolve(p.feature_spec), config.resolve(p.model_card))
+        return cls(*(config.resolve(path) for path in cls._configured(p)))
 
     @classmethod
     def candidate(cls, config: Config) -> ModelArtifacts:
         directory = config.resolve(config.paths.candidate_dir)
         p = config.paths
-        return cls(directory / p.model_checkpoint.name, directory / p.feature_spec.name, directory / p.model_card.name)
+        return cls(*(directory / path.name for path in cls._configured(p)))
+
+    @staticmethod
+    def _configured(p: PathsConfig) -> list[Path]:
+        return [p.model_checkpoint, p.feature_spec, p.model_card, p.eval_checkpoint, p.eval_feature_spec, p.calibration]
 
     def files(self) -> list[Path]:
-        return [self.checkpoint, self.feature_spec, self.model_card]
+        return [self.checkpoint, self.feature_spec, self.model_card,
+                self.eval_checkpoint, self.eval_feature_spec, self.calibration]
+
+    def has_eval_model(self) -> bool:
+        return self.eval_checkpoint.is_file() and self.eval_feature_spec.is_file()
 
     def exists(self) -> bool:
         return self.checkpoint.is_file()
