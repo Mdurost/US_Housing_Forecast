@@ -58,12 +58,13 @@ features:
   aggregation: listing_weighted
   weight_column: active_listing_count
   # County prices treated as missing when building the state price (null disables cleaning).
+  # Don't down-weight rows by Realtor.com's quality flag (quality_flag_weight, kept for older models):
+  # flags come and go monthly, so the county mix shifts and looks like a price change.
   target_cleaning:
     min_listings: 5
     min_price: 10000
     max_price: 20000000
     max_ratio_to_trailing_median: 3.0   # vs the county's own previous 12 months
-    quality_flag_weight: 0.25           # weight multiplier for rows Realtor.com flags as low quality
 
 dataset:
   max_encoder_length: 36

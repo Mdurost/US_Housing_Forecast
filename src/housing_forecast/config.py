@@ -61,7 +61,6 @@ class FeaturesConfig:
             "min_price": 10_000,
             "max_price": 20_000_000,
             "max_ratio_to_trailing_median": 3.0,
-            "quality_flag_weight": 0.25,
         }
     )
 
