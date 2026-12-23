@@ -6,7 +6,7 @@
 ## Motivation
 The COVID-19 pandemic introduced significant changes to the U.S. housing market, including shifts in demand, migration patterns, and economic conditions. These changes drove rapid price growth which caused many individuals to feel home ownership is out of reach. 
 
-This project uses housing and economic data to train a Temporal Fusion Transformer (TFT) that forecasts the median listing price 12 months ahead for every U.S. state, with 10–90% prediction intervals, to help first time home buyers understand and time their first home purchase. 
+This project forecasts the median listing price 12 months ahead for every U.S. state, with a tested likely range, to help first time home buyers understand and time their first home purchase. The published forecast is a simple statistical method (recent price level + usual seasonal pattern). A Temporal Fusion Transformer (TFT) trained on housing and economic data competes with it, and replaces it only if it proves more accurate on data it has never seen.
 
 ## Data sources
 - **Housing Data (Realtor.com Research):**
@@ -42,6 +42,10 @@ US_Housing_Forecast/
 │   ├── dataset.py                    # TimeSeriesDataSet / dataloaders
 │   ├── modeling.py                   # TFT, trainer, callbacks, checkpoint loading
 │   ├── train.py | evaluate.py | predict.py | tune.py
+│   ├── seasonal.py, statistical.py   # Published statistical forecast and its replay over past dates
+│   ├── backtest.py, calibration.py   # Rolling-origin TFT backtest; conformal interval calibration
+│   ├── validation.py, accuracy.py    # Data checks; scoring of past forecasts against actuals
+│   ├── api/                          # FastAPI service
 │   ├── artifacts.py                  # Load model + matching feature spec
 │   └── cli.py                        # `housing-forecast <command>`
 ├── tests/                            # pytest suite (unit, API, dashboard, end-to-end smoke tests)
@@ -66,12 +70,21 @@ US_Housing_Forecast/
 ```
 
 ## Results
-- **Model:** Temporal Fusion Transformer (`pytorch-forecasting`) trained at the state level with a 36‑month encoder and 12‑month forecast horizon.
-- **Evaluation:** The TFT is benchmarked on the hold-out 12-month validation window against a persistence (last-value) baseline and a 12-month seasonal-naive baseline using MASE, MAE, RMSE, and MAPE. Metrics are computed in dollars after the `log1p` target transform is reversed.
+Average error (MAPE) for state prices 1–12 months ahead, on test years the TFT never saw. Each row covers 3,978 forecasts:
+
+| Data through | **Level + season (published)** | Same month last year | No change | TFT |
+|---|---|---|---|---|
+| 2026-10 | **2.7%** | 3.2% | 3.5% | 4.3% |
+| 2026-07 | **2.7%** | 3.4% | 3.7% | 5.2% |
+| 2026-04 | **2.6%** | 3.5% | 4.1% | 5.9% |
+| 2026-01 | **2.7%** | 3.6% | 4.4% | 6.0% |
+
+- **Published method:** replayed monthly from 2023-11 to 2026-10 it averages 3.0% error, against 4.0% for "same month last year", and is better at all 36 dates. Its range held 95% of actual state prices (target: at least 80%), so it is on the cautious side. Errors were two to three times larger in the 2021–2022 boom.
+- **TFT:** `pytorch-forecasting`, trained at the state level with a 36-month encoder and 12-month forecast horizon. Metrics are computed in dollars after the `log1p` target transform is reversed. It currently loses to every baseline, so it is not published.
 - **Interpretability:** Encoder/decoder variable importance and temporal attention are plotted via `interpret_output` / `plot_interpretation`, plus prediction-vs-actual charts by variable.
 - **Forecasts produced:**
-  1. **National** — mean of state-level median forecasts (unweighted), with trailing-36-month and full-history views.
-  2. **State** — direct TFT output per state with 10–90% quantile bands and a month‑1 vs month‑12 summary table.
+  1. **National** — state forecasts weighted by each state's active listings.
+  2. **State** — one forecast per state with a likely range.
 
 ## Tech Stack
 - Python, PyTorch, Lightning, pytorch-forecasting, pytorch-optimizer (Ranger)
@@ -122,13 +135,15 @@ For a CUDA build of PyTorch, install it first from the PyTorch index (e.g. `pip 
 housing-forecast ingest     # download -> validate -> data/processed/...csv (not saved if validation fails)
 housing-forecast validate   # validate the processed dataset -> outputs/validation/validation_<YYYY-MM>.json
 housing-forecast train      # train a candidate -> models/candidate/ (tracked as an MLflow run)
+housing-forecast backtest   # TFT vs baselines at several past dates (slow, use a GPU); needed for promotion
 housing-forecast promote    # candidate vs baseline vs champion -> promote if better
 housing-forecast evaluate   # hold-out metrics vs baselines -> outputs/evaluation/metrics_<YYYY-MM>.csv
-housing-forecast predict    # champion forecasts -> outputs/forecasts/{state,national}_forecast_<YYYY-MM>.csv
+housing-forecast predict    # published forecasts -> outputs/forecasts/{state,national}_forecast_<YYYY-MM>.csv
 housing-forecast accuracy   # score past forecasts vs actuals -> outputs/accuracy/
 housing-forecast tune       # LR finder + Optuna search (slow) -> outputs/tuning/<study>_best_params.yaml
 
 housing-forecast run                 # ingest -> train -> promote -> predict -> accuracy
+housing-forecast run --skip-train    # monthly update without the TFT: about a minute, no GPU
 housing-forecast run --skip-ingest   # validate the existing processed dataset instead of downloading
 ```
 `python -m housing_forecast ...` is equivalent. Useful options:
@@ -144,13 +159,21 @@ housing-forecast run --skip-ingest   # validate the existing processed dataset i
 
 `train` saves a `feature_spec.json` next to the checkpoint. It records the correlated columns that were dropped, the imputation medians, the missingness indicators, and the `time_idx` origin. `evaluate` and `predict` apply that same spec to new data, so inference always matches training. Checkpoints created by the notebooks have no spec, so the spec is refit and checked against the feature list stored in the checkpoint.
 
+### Which forecast is published
+`predict` publishes the statistical forecast unless the TFT champion has passed the promotion gate below.
+1. **Method:** a seasonally adjusted average of the last 3 months, plus the usual seasonal pattern (half the state's own, half shared by all states). It doesn't extrapolate recent growth.
+2. **Monthly check:** every run replays it at 36 past dates against "same month last year", using only data up to each date. If it isn't better on average and at most dates, "same month last year" is published instead.
+3. **Likely range:** built from the method's own past errors by horizon and state, then checked the same way. Past dates use today's revised Realtor.com figures.
+
+`forecast_metadata_<YYYY-MM>.json` records the method, its replay results and the tested range coverage. The API returns them under `method`. Settings: `statistical:` in `configs/default.yaml`.
+
 ### Data validation
 `ingest` validates the new county × month panel **before** writing it, so a broken download never replaces the last good dataset. The Airflow `validate` task re-checks the dataset that `train` will use, including when `skip_ingest=true`. Thresholds are in the `validation:` section of `configs/default.yaml`.
 
 | Check | Severity | Rule (default) |
 |---|---|---|
 | `required_columns` | error | `date`, `county_fips`, `state`, `median_listing_price` present |
-| `champion_features_present` | error | every covariate the champion model was trained on still exists in the source data |
+| `champion_features_present` | error if the TFT is published, else warning | every covariate the champion model was trained on still exists in the source data |
 | `dates_parseable`, `no_future_dates`, `unique_county_month` | error | valid dates, none after the current month, no duplicate county-months |
 | `data_freshness` | error | newest month at most 6 months old (warning above 3) |
 | `states_in_latest_month` | error | all 51 states (incl. DC) present |
@@ -169,16 +192,17 @@ Every `predict` saves a dated forecast. `housing-forecast accuracy` (an Airflow 
 - `outputs/accuracy/accuracy_summary.json`: MAPE, MAE, bias, range coverage, and skill vs persistence and seasonal-naive. It covers all forecasts, recent ones, each forecast month and each horizon.
 - An MLflow run in the `us-housing-tft-monitoring` experiment, with `mape_hNN` per-horizon metrics, so the trend shows up in the MLflow UI.
 
-Forecasts made in the last `accuracy.lookback_months` (12) are checked against thresholds once at least `min_observations` (50) state-months have actuals. The task fails, and an alert email goes out, if realized MAPE exceeds `max_mape` (6%) or q10–q90 coverage falls below `min_interval_coverage` (50%; the nominal value is 80%). Actuals use the latest Realtor.com data, including its revisions to past months.
+Forecasts made in the last `accuracy.lookback_months` (12) are checked against thresholds once at least `min_observations` (50) state-months have actuals. The task fails, and an alert email goes out, if they are worse than "same month last year" (`min_skill_vs_seasonal_naive`), range coverage falls below `min_interval_coverage` (65%; the nominal value is 80%), or MAPE exceeds `max_mape` (off by default). Only forecasts by the currently published method raise alerts. Actuals use the latest Realtor.com data, including its revisions to past months.
 
 ### Model promotion (candidate → champion)
-`train` never overwrites the production model. It writes `models/candidate/`. `promote` scores the candidate and the current champion on the same latest 12-month hold-out window. It promotes the candidate only if its MASE (`promotion.metric`):
-1. beats the seasonal-naive baseline (`promotion.baseline_model`, set to `null` to skip), and
-2. beats the champion by at least `promotion.min_improvement` (default: any improvement).
+`train` never overwrites the production model. It trains an *evaluation model* without the newest two years (one year for early stopping and range calibration, one for testing), then refits on all data for deployment, and writes both to `models/candidate/`. `promote` scores the evaluation models of candidate and champion on the newest 12 months, which they never saw. The candidate is promoted only if its MASE (`promotion.metric`):
+1. beats the published statistical method (`promotion.baseline_model`, set to `null` to skip),
+2. also beats it at 75% or more of the dates in a `backtest` at most 6 months old (`promotion.min_backtest_win_rate`), and
+3. beats the champion by at least `promotion.min_improvement` (2%).
 
 On promotion, the previous champion is copied to `models/archive/<timestamp>/`. The candidate files are copied into `models/`, and a new version of the registered model `us-housing-tft` is created in MLflow with the alias `champion`. Every decision, approved or rejected, is written to `outputs/evaluation/promotion_<YYYY-MM>.json`. To roll back, copy an archived folder's files back into `models/`.
 
-> The champion may have seen part of the newest hold-out window during its own validation and early stopping. This slightly favours the champion, so the gate errs on the side of not promoting.
+> Champions promoted before this gate existed were scored on months they were tuned on. They stay in `models/` but are never published.
 
 ### Experiment tracking (MLflow)
 Every `train` creates an MLflow run (experiment `us-housing-tft`) containing:
@@ -405,8 +429,6 @@ After tuning, copy the values from `outputs/tuning/<study>_best_params.yaml` int
 
 ## Future Improvements
 - County-level forecasts via proportional disaggregation of state forecasts
-- Population-weighted national aggregate instead of an unweighted state mean
 - Specify future covariates explicitly instead of forward-filling the last known values in the decoder
 - Add more features and improve model accuracy
-- Streamlit dashboard on top of the forecast API
 - Region level predictions for migration patterns

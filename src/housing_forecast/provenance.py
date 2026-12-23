@@ -64,6 +64,16 @@ def load_card(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+def is_publishable(card: dict[str, Any]) -> bool:
+    """Whether the champion passed the current gate (never-seen test year and backtest) or was forced.
+
+    Models promoted by earlier versions of the gate were scored on months they were tuned on, so
+    they don't qualify.
+    """
+    holdout = card.get("holdout") or {}
+    return "backtest" in holdout and bool((holdout.get("decision") or {}).get("promote"))
+
+
 def save_card(card: dict[str, Any], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(card, indent=2, default=str), encoding="utf-8")

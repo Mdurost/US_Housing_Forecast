@@ -47,6 +47,19 @@ def state_actuals(
     return state_target_series(raw, config, aggregation, cleaning)
 
 
+def _statistical_id(metadata: dict[str, Any]) -> str | None:
+    """Stable identity for forecasts that don't come from a trained model."""
+    forecaster = metadata.get("forecaster") or {}
+    return f"statistical:{forecaster['id']}" if forecaster.get("kind") == "statistical" else None
+
+
+def current_forecaster_id(forecast_dir: Path, config: Config) -> str | None:
+    """Who makes the published forecast now: the newest forecast's method, else the champion model."""
+    paths = sorted(forecast_dir.glob("forecast_metadata_*.json")) if forecast_dir.is_dir() else []
+    newest = json.loads(paths[-1].read_text(encoding="utf-8")) if paths else {}
+    return _statistical_id(newest) or load_card(ModelArtifacts.champion(config).model_card).get("mlflow_run_id")
+
+
 def load_forecasts(forecast_dir: Path) -> pd.DataFrame:
     frames = []
     for path in sorted(forecast_dir.glob("state_forecast_*.csv")) if forecast_dir.is_dir() else []:
@@ -58,7 +71,7 @@ def load_forecasts(forecast_dir: Path) -> pd.DataFrame:
         metadata = forecast_dir / f"forecast_metadata_{match.group(1)}.json"
         model = json.loads(metadata.read_text(encoding="utf-8")).get("model", {}) if metadata.is_file() else {}
         metadata_json = json.loads(metadata.read_text(encoding="utf-8")) if metadata.is_file() else {}
-        frame["model_run_id"] = model.get("mlflow_run_id")
+        frame["model_run_id"] = model.get("mlflow_run_id") or _statistical_id(metadata_json)
         frame["model_version"] = model.get("registered_version")
         # Forecasts must be scored against the target definition the model was trained on.
         frame["target_key"] = json.dumps(metadata_json.get("target") or LEGACY_TARGET, sort_keys=True)
@@ -197,7 +210,7 @@ def track_accuracy(raw: pd.DataFrame, config: Config, fail_on_alert: bool = True
     details = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
     if not details.empty:
         details = details.sort_values(["forecast_month", "state", "date"]).reset_index(drop=True)
-    champion_run_id = load_card(ModelArtifacts.champion(config).model_card).get("mlflow_run_id")
+    champion_run_id = current_forecaster_id(output_dir / "forecasts", config)
     summary = summarize(details, config, data_end, champion_run_id)
 
     accuracy_dir = output_dir / "accuracy"

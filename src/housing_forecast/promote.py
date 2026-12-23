@@ -67,6 +67,25 @@ def decide(
     return PromotionDecision(True, f"candidate {metric} {candidate:.4f} beats champion {champion:.4f}")
 
 
+def check_backtest(config: Config, data_end: pd.Timestamp) -> tuple[bool, str]:
+    """Whether a recent rolling backtest shows the model beating the baseline at enough forecast dates."""
+    p = config.promotion
+    if p.min_backtest_win_rate is None or not p.baseline_model:
+        return True, "backtest check disabled"
+    paths = sorted((config.resolve(config.paths.output_dir) / "backtest").glob("backtest_*_summary.json"))
+    summary = json.loads(paths[-1].read_text(encoding="utf-8")) if paths else {}
+    wins = (summary.get("tft_beats") or {}).get(p.baseline_model)
+    if wins is None or not summary.get("data_end_date"):
+        return False, f"no backtest against {p.baseline_model!r}; run `housing-forecast backtest`"
+    end = pd.Timestamp(summary["data_end_date"])
+    age = (data_end.year - end.year) * 12 + data_end.month - end.month
+    if age > p.max_backtest_age_months:
+        return False, f"backtest is {age} months old (max {p.max_backtest_age_months}); run `housing-forecast backtest`"
+    n = summary["n_origins"]
+    detail = f"beat {p.baseline_model!r} at {wins} of {n} backtest dates (needs {p.min_backtest_win_rate:.0%})"
+    return wins / n >= p.min_backtest_win_rate, detail
+
+
 def model_metric(metrics: pd.DataFrame, model: str, metric: str) -> float:
     row = metrics.loc[metrics["model"] == model, metric]
     if row.empty:
@@ -134,6 +153,9 @@ def promote(raw: pd.DataFrame, config: Config, force: bool = False) -> Promotion
     decision = decide(
         candidate_score, baseline_score, champion_score, p.min_improvement, p.metric, p.min_improvement_vs_baseline
     )
+    backtest_ok, backtest_detail = check_backtest(config, pd.Timestamp(window["last"]))
+    if decision.promote and not backtest_ok:
+        decision = PromotionDecision(False, f"{decision.reason}, but {backtest_detail}")
     if force and not decision.promote:
         decision = PromotionDecision(True, f"forced: {decision.reason}")
     logger.info("Promotion %s: %s", "APPROVED" if decision.promote else "REJECTED", decision.reason)
@@ -148,6 +170,7 @@ def promote(raw: pd.DataFrame, config: Config, force: bool = False) -> Promotion
         "champion_note": champion_note,
         "candidate": _records(candidate_metrics),
         "champion": _records(champion_metrics),
+        "backtest": {"passed": backtest_ok, "detail": backtest_detail},
         "decision": {"promote": decision.promote, "reason": decision.reason, "forced": force},
         "candidate_run_id": run_id,
         "champion_run_id": load_card(champion.model_card).get("mlflow_run_id"),

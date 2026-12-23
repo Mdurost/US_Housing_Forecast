@@ -83,10 +83,26 @@ def national_label(method: dict) -> str:
     return "US figure = simple average of the 50 states + DC"
 
 
+def backtest_info(method: dict) -> dict:
+    """Replay of the published method over past forecast dates (empty for trained models)."""
+    return (method.get("forecaster") or {}).get("backtest") or {}
+
+
+def typical_error(method: dict) -> float | None:
+    """Average % error for a state's price at the longest horizon, from the replay."""
+    by_horizon = backtest_info(method).get("by_horizon") or {}
+    return by_horizon[max(by_horizon, key=int)]["mape"] if by_horizon else None
+
+
 def range_note(method: dict) -> str:
     """Plain-language description of the 10-90% range, honest about how well it has held up."""
     interval = method.get("interval") or {}
     tested = interval.get("tested_coverage_state")
+    replay = backtest_info(method)
+    if replay and tested is not None:
+        return (f"The shaded range is based on how far off this method has really been. Replaying it at "
+                f"{replay['n_forecast_dates']} past monthly dates, **{tested:.0%}** of actual state prices fell inside "
+                f"the range (the aim is at least 80%).")
     if interval.get("calibrated") and tested is not None:
         return (f"The shaded range is the model's 10%–90% range, adjusted so it held up in testing: on the most "
                 f"recent 12 months (data the model never saw), **{tested:.0%}** of actual state prices fell inside "

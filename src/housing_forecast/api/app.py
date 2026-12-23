@@ -70,7 +70,7 @@ class ForecastIndex(BaseModel):
 
 class ForecastResponse(BaseModel):
     forecast_month: str = Field(description="Last month of observed data the forecast starts from (YYYY-MM)")
-    model: dict[str, Any] = Field(description="Champion model that produced the forecast")
+    model: dict[str, Any] = Field(description="Trained model that produced the forecast (empty if none did)")
     method: dict[str, Any] = Field(default_factory=dict, description="How the forecast was made and its range tested")
     rows: list[dict[str, Any]]
 
@@ -168,8 +168,8 @@ def create_app(
     app = FastAPI(
         title="US Housing Forecast API",
         version=__version__,
-        description="12-month state and national median listing price forecasts (Temporal Fusion "
-        "Transformer), model provenance, data quality, and control of the Airflow pipeline that produces them.\n\n"
+        description="12-month state and national median listing price forecasts, how each was made "
+        "and tested, model provenance, data quality, and control of the Airflow pipeline that produces them.\n\n"
         f"Use the versioned `{API_PREFIX}/...` paths; unversioned paths are deprecated aliases.",
         lifespan=lifespan,
         docs_url="/docs" if docs else None,
@@ -207,7 +207,10 @@ def create_app(
 
     def method_info(tag: str) -> dict[str, Any]:
         metadata = store.forecast_metadata(tag)
-        return {k: metadata[k] for k in ("target", "national_weighting", "interval") if k in metadata}
+        keys = ("generated_at", "forecaster", "target", "national_weighting", "interval")
+        if not any(k in metadata for k in keys[1:]):
+            return {}
+        return {k: metadata[k] for k in keys if k in metadata}
 
     def airflow_error(exc: AirflowError) -> HTTPException:
         code = exc.status_code if exc.status_code in (404, 409, 503) else status.HTTP_502_BAD_GATEWAY
@@ -325,9 +328,9 @@ def create_app(
         responses={503: {"model": ReadinessResponse, "description": "Not ready to serve forecasts"}},
     )
     def ready(response: Response) -> ReadinessResponse:
-        """Readiness: a champion model and at least one forecast exist."""
+        """Readiness: at least one forecast exists. A champion model is optional (statistical forecasts)."""
         checks = {"champion_model": store.champion_exists(), "forecasts": bool(store.tags())}
-        is_ready = all(checks.values())
+        is_ready = checks["forecasts"]
         if not is_ready:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return ReadinessResponse(ready=is_ready, checks=checks)

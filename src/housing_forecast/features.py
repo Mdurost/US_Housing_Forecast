@@ -214,12 +214,26 @@ def state_target_series(
     raw: pd.DataFrame, config: Config, aggregation: str = "mean", cleaning: dict[str, float] | None = None
 ) -> pd.Series:
     """State x month target values for a given target definition, indexed by (state, date)."""
+    state = _aggregate_target(raw, config, aggregation, cleaning)
+    return state.set_index(["state", "date"])[config.features.target].sort_index()
+
+
+def state_panel(raw: pd.DataFrame, config: Config) -> pd.DataFrame:
+    """State x month prices (configured target definition) and listing weights, without covariates."""
+    feats = config.features
+    state = _aggregate_target(raw, config, feats.aggregation, feats.target_cleaning)
+    return state[["state", "date", feats.target, LISTING_WEIGHT]].sort_values(["state", "date"]).reset_index(drop=True)
+
+
+def _aggregate_target(
+    raw: pd.DataFrame, config: Config, aggregation: str, cleaning: dict[str, float] | None
+) -> pd.DataFrame:
     target = config.features.target
     county = prepare_county_frame(raw, config, cleaning)
     keep = [*GROUP_COLUMNS, "date", target, LISTINGS, TARGET_WEIGHT]
     state = aggregate_to_state(county[[c for c in keep if c in county]], target, aggregation)
     state["state"] = state["state"].astype(str)
-    return state.set_index(["state", "date"])[target].sort_index()
+    return state
 
 
 def time_index(dates: pd.Series, start_date: pd.Timestamp) -> pd.Series:

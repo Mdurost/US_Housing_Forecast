@@ -19,6 +19,7 @@ from pathlib import Path
 import pandas as pd
 
 from housing_forecast.config import Config
+from housing_forecast.evaluate import LEVEL_SEASON_ROW, PERSISTENCE_ROW, SEASONAL_ROW
 from housing_forecast.modeling import seed_everything
 from housing_forecast.provenance import utc_now
 from housing_forecast.tracking import Tracker, metric_key
@@ -40,11 +41,16 @@ def summarize(results: pd.DataFrame) -> dict:
     tft = results[results["model"] == "TFT"].set_index("origin")
     seasonal = results[results["model"] == "Seasonal naive (12-month)"].set_index("origin")
     persistence = results[results["model"] == "Persistence"].set_index("origin")
+    level_season = results[results["model"] == LEVEL_SEASON_ROW].set_index("origin")
     return {
         "origins": sorted(results["origin"].unique().tolist()),
         "mean_by_model": by_model.to_dict("index"),
         "tft_beats_seasonal_naive": int((tft["MASE"] < seasonal["MASE"]).sum()),
         "tft_beats_persistence": int((tft["MASE"] < persistence["MASE"]).sum()),
+        "tft_beats": {
+            name: int((tft["MASE"] < rows["MASE"]).sum())
+            for name, rows in ((SEASONAL_ROW, seasonal), (PERSISTENCE_ROW, persistence), (LEVEL_SEASON_ROW, level_season))
+        },
         "n_origins": len(tft),
         "coverage_raw_mean": float(tft["coverage_raw"].mean()),
         "coverage_calibrated_mean": float(tft["Coverage"].mean()),
@@ -88,7 +94,10 @@ def backtest(
                 })
                 tracker.log_metrics(run_id, {f"{metric_key(row['model'])}_MASE": row["MASE"]}, step=k)
         results = pd.DataFrame(rows)
-        summary = {"generated_at": utc_now(), "spacing_months": spacing, **summarize(results)}
+        summary = {
+            "generated_at": utc_now(), "data_end_date": f"{latest:%Y-%m-%d}", "spacing_months": spacing,
+            **summarize(results),
+        }
         output_dir.mkdir(parents=True, exist_ok=True)
         results_path = output_dir / f"backtest_{latest:%Y-%m}.csv"
         summary_path = output_dir / f"backtest_{latest:%Y-%m}_summary.json"

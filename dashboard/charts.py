@@ -42,6 +42,24 @@ def outlook(history: pd.DataFrame, forecast: pd.DataFrame) -> dict[str, float | 
     }
 
 
+def change_phrase(change_pct: float, by: str) -> str:
+    """Plain-language 12-month change; moves under 1% are far smaller than the forecast's own error."""
+    if abs(change_pct) < 1:
+        return f"stay **about the same** through {by} ({change_pct:+.1f}%)"
+    return f"**{'rise' if change_pct > 0 else 'fall'} about {abs(change_pct):.1f}%** by {by}"
+
+
+def seasonal_phrase(forecast: pd.DataFrame) -> str:
+    """When the forecast is highest and lowest, if the difference is big enough to matter to a buyer."""
+    high = forecast.loc[forecast["median_forecast"].idxmax()]
+    low = forecast.loc[forecast["median_forecast"].idxmin()]
+    gap = (high["median_forecast"] / low["median_forecast"] - 1) * 100
+    if gap < 2:
+        return ""
+    return (f"Within the year, asking prices are expected to be lowest around **{low['date']:%B %Y}** and highest "
+            f"around **{high['date']:%B %Y}**, about {gap:.0f}% apart. ")
+
+
 def state_outlook_table(history: pd.DataFrame, forecasts: pd.DataFrame) -> pd.DataFrame:
     """One row per state: current price, 12-month forecast, range, and % change. Sorted by change."""
     rows = []

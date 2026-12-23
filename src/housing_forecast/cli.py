@@ -117,59 +117,92 @@ def cmd_promote(config: Config, args: argparse.Namespace) -> bool:
 
 
 def cmd_predict(config: Config, args: argparse.Namespace) -> Path:
-    from housing_forecast.artifacts import load_calibration, load_model_and_frame
-    from housing_forecast.features import LISTING_WEIGHT
-    from housing_forecast.predict import forecast
-    from housing_forecast.provenance import ModelArtifacts, load_card, save_card, utc_now
+    """Publish the champion model's forecast if it earned that, otherwise the statistical forecast."""
+    from housing_forecast.provenance import ModelArtifacts, is_publishable, load_card, save_card, utc_now
     from housing_forecast.tracking import Tracker
 
-    champion = ModelArtifacts.champion(config)
-    model, spec, frame = load_model_and_frame(_load_raw(config), config, champion)
-    calibration = load_calibration(champion)
-    if calibration is None:
-        logger.warning("No interval calibration for this model: the 10-90%% range is the raw model output.")
-    result = forecast(model, frame, spec, config, calibration)
+    raw = _load_raw(config)
+    card = load_card(ModelArtifacts.champion(config).model_card)
+    use_model = is_publishable(card)
+    result, history, metadata = (_model_forecast if use_model else _statistical_forecast)(raw, config)
+
     tag = _data_tag(result.last_observed_date)
     output_dir = config.resolve(config.paths.output_dir) / "forecasts"
     output_dir.mkdir(parents=True, exist_ok=True)
     state_path = output_dir / f"state_forecast_{tag}.csv"
     national_path = output_dir / f"national_forecast_{tag}.csv"
-    result.state.to_csv(state_path, index=False)
+    history_path = output_dir / f"state_history_{tag}.csv"
+    metadata_path = output_dir / f"forecast_metadata_{tag}.json"
     result.national.to_csv(national_path, index=False)
     # State-level actuals the forecast was built from (plus listing weights for the national view).
-    history_path = output_dir / f"state_history_{tag}.csv"
-    history_columns = ["state", "date", spec.target] + ([LISTING_WEIGHT] if LISTING_WEIGHT in frame else [])
-    frame[history_columns].rename(columns={spec.target: "median_listing_price"}).sort_values(
-        ["state", "date"]
-    ).to_csv(history_path, index=False)
-
-    # Attach forecasts to the champion's MLflow run so each model's predictions are traceable.
-    card = load_card(champion.model_card)
-    run_id = card.get("mlflow_run_id")
-    metadata_path = output_dir / f"forecast_metadata_{tag}.json"
+    history.rename(columns={config.features.target: "median_listing_price"}).sort_values(["state", "date"]).to_csv(
+        history_path, index=False
+    )
+    model_keys = ("mlflow_run_id", "registered_version", "created_at", "promoted_at")
     save_card(
         {
             "forecast_month": tag,
             "generated_at": utc_now(),
-            "model": {k: card.get(k) for k in ("mlflow_run_id", "registered_version", "created_at", "promoted_at")},
-            "target": {"aggregation": spec.aggregation, "cleaning": spec.target_cleaning},
+            "model": {k: card.get(k) for k in model_keys} if use_model else {},
             "national_weighting": config.forecast.national_weighting,
-            "interval": {
-                "nominal_coverage": calibration.coverage if calibration else None,
-                "calibrated": calibration is not None,
-                "tested_coverage_state": (calibration.test or {}).get("state_calibrated") if calibration else None,
-                "tested_coverage_national": (calibration.test or {}).get("national_calibrated")
-                if calibration else None,
-            },
+            **metadata,
         },
         metadata_path,
     )
-    tracker = Tracker(config)
-    tracker.attach_artifacts(run_id, [state_path, national_path, history_path, metadata_path], f"forecasts/{tag}")
+    # Last: a forecast month becomes visible to the API when its state file exists.
+    result.state.to_csv(state_path, index=False)
 
+    if use_model:
+        # Attach forecasts to the champion's MLflow run so each model's predictions are traceable.
+        Tracker(config).attach_artifacts(
+            card.get("mlflow_run_id"), [state_path, national_path, history_path, metadata_path], f"forecasts/{tag}"
+        )
     national = result.national.set_index("date").round(0).reset_index()
     logger.info("Forecasts written to %s\n%s", output_dir, national.to_string(index=False))
     return output_dir
+
+
+def _statistical_forecast(raw: pd.DataFrame, config: Config):
+    from housing_forecast.statistical import statistical_forecast
+
+    result = statistical_forecast(raw, config)
+    metadata = {
+        "forecaster": {"kind": "statistical", "id": result.method, "label": result.label, "backtest": result.backtest},
+        "target": {"aggregation": config.features.aggregation, "cleaning": config.features.target_cleaning},
+        "interval": {
+            "nominal_coverage": config.forecast.interval_coverage,
+            "calibrated": True,
+            "tested_coverage_state": result.backtest["state_coverage"],
+            "tested_coverage_national": result.backtest["national_coverage"],
+        },
+    }
+    return result.forecast, result.history, metadata
+
+
+def _model_forecast(raw: pd.DataFrame, config: Config):
+    from housing_forecast.artifacts import load_calibration, load_model_and_frame
+    from housing_forecast.features import LISTING_WEIGHT
+    from housing_forecast.predict import forecast
+    from housing_forecast.provenance import ModelArtifacts
+
+    champion = ModelArtifacts.champion(config)
+    model, spec, frame = load_model_and_frame(raw, config, champion)
+    calibration = load_calibration(champion)
+    if calibration is None:
+        logger.warning("No interval calibration for this model: the 10-90%% range is the raw model output.")
+    tested = (calibration.test or {}) if calibration else {}
+    metadata = {
+        "forecaster": {"kind": "model", "id": "tft", "label": "Temporal Fusion Transformer"},
+        "target": {"aggregation": spec.aggregation, "cleaning": spec.target_cleaning},
+        "interval": {
+            "nominal_coverage": calibration.coverage if calibration else None,
+            "calibrated": calibration is not None,
+            "tested_coverage_state": tested.get("state_calibrated"),
+            "tested_coverage_national": tested.get("national_calibrated"),
+        },
+    }
+    history = frame[["state", "date", spec.target] + ([LISTING_WEIGHT] if LISTING_WEIGHT in frame else [])]
+    return forecast(model, frame, spec, config, calibration), history, metadata
 
 
 def cmd_tune(config: Config, args: argparse.Namespace) -> None:
@@ -203,9 +236,10 @@ def cmd_run(config: Config, args: argparse.Namespace) -> None:
         cmd_validate(config, args)
     else:
         cmd_ingest(config, args)
-    cmd_train(config, args)
-    if not cmd_promote(config, args):
-        logger.warning("Candidate was not promoted; forecasting with the existing champion.")
+    if not args.skip_train:
+        cmd_train(config, args)
+        if not cmd_promote(config, args):
+            logger.warning("Candidate was not promoted.")
     cmd_predict(config, args)
     cmd_accuracy(config, args)
 
@@ -245,7 +279,7 @@ def build_parser() -> argparse.ArgumentParser:
     promote = sub.add_parser("promote", help="Promote the candidate if it beats the baseline and the champion")
     promote.add_argument("--force", action="store_true", help="Promote even if the gate rejects the candidate")
     promote.set_defaults(func=cmd_promote)
-    sub.add_parser("predict", help="Write 12-month forecasts from the champion model").set_defaults(func=cmd_predict)
+    sub.add_parser("predict", help="Write the published 12-month forecasts").set_defaults(func=cmd_predict)
     accuracy = sub.add_parser("accuracy", help="Score past forecasts against actuals (exit code 2 if degraded)")
     accuracy.add_argument("--no-fail", action="store_true", help="Report threshold breaches without failing")
     accuracy.set_defaults(func=cmd_accuracy)
@@ -262,6 +296,7 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="ingest/validate -> train -> promote -> predict -> accuracy")
     add_ingest_args(run)
     run.add_argument("--skip-ingest", action="store_true", help="Use the existing processed dataset")
+    run.add_argument("--skip-train", action="store_true", help="Only update data, forecast and accuracy (minutes)")
     run.add_argument("--force", action="store_true", help="Promote the new model even if the gate rejects it")
     run.set_defaults(func=cmd_run)
 

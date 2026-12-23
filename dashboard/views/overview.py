@@ -1,5 +1,13 @@
 import streamlit as st
-from dashboard.charts import change_map, forecast_figure, outlook, state_name, state_outlook_table
+from dashboard.charts import (
+    change_map,
+    change_phrase,
+    forecast_figure,
+    outlook,
+    seasonal_phrase,
+    state_name,
+    state_outlook_table,
+)
 from dashboard.common import (
     DEFAULT_STATES,
     MONEY,
@@ -13,6 +21,7 @@ from dashboard.common import (
     national_label,
     range_note,
     selected_tag,
+    typical_error,
 )
 
 tag = selected_tag()
@@ -21,17 +30,22 @@ history = fetch_history("national_history", tag)
 st.title("US housing price outlook")
 st.caption(f"Forecast based on Realtor.com data through **{month_label(tag)}** · {national_label(method)}")
 
+forecaster = (method.get("forecaster") or {}).get("id")
+_, _, latest_method = fetch("national_forecast", "latest")
+if forecaster != (latest_method.get("forecaster") or {}).get("id"):
+    st.warning("This older forecast was made with a method that has since been replaced by a more accurate one. "
+               "Choose the newest month in the sidebar for the current outlook.")
+
 # ---------------------------------------------------------------- headline numbers
 final = forecast.sort_values("date").iloc[-1]
 c1, c2, c3 = st.columns(3)
 if history is not None:
     o = outlook(history, forecast)
-    direction = "rise" if o["change_pct"] >= 0 else "fall"
     c1.metric(f"Typical listing price ({o['current_date']:%b %Y})", money(o["current"]))
     c2.metric(f"Expected by {o['forecast_date']:%b %Y}", money(o["forecast"]), f"{o['change_pct']:+.1f}%",
               delta_color="inverse")
-    summary = (f"Typical US listing prices are expected to **{direction} about {abs(o['change_pct']):.1f}%** by "
-               f"{o['forecast_date']:%B %Y}. ")
+    summary = (f"Typical US listing prices are expected to "
+               f"{change_phrase(o['change_pct'], format(o['forecast_date'], '%B %Y'))}. ")
 else:
     first = forecast.sort_values("date").iloc[0]
     c1.metric(f"Forecast for {first['date']:%b %Y}", money(first["median_forecast"]))
@@ -40,7 +54,7 @@ else:
               f"by {final['date']:%B %Y}. "
 c3.metric("Likely range (10%–90%)", f"{money_short(final['q10'])} – {money_short(final['q90'])}",
           help=f"{money(final['q10'])} to {money(final['q90'])}")
-st.info(summary + f"The model's likely range for {final['date']:%B %Y} is **{money(final['q10'])}** to "
+st.info(summary + seasonal_phrase(forecast) + f"The likely range for {final['date']:%B %Y} is **{money(final['q10'])}** to "
         f"**{money(final['q90'])}**.")
 st.caption(range_note(method))
 
@@ -70,6 +84,10 @@ if state_history is None:
 st.subheader("Where are prices heading?")
 table = state_outlook_table(state_history, state_forecasts)
 st.plotly_chart(change_map(table), use_container_width=True, key="change-map")
+error = typical_error(method)
+if error is not None:
+    st.caption(f"A state's price 12 months ahead has typically been off by about **{error:.1f}%**. Treat a smaller "
+               f"expected change than that as \"no clear change\".")
 
 columns = ["State", "Current median", "Forecast median", "Change %"]
 config = {"Current median": MONEY, "Forecast median": MONEY, "Change %": PERCENT_CHANGE}

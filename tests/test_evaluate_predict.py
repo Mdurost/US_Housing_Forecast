@@ -54,7 +54,7 @@ def test_baselines_scales_and_metrics(frame):
     assert scales.to_dict() == {"ca": 12.0, "tx": 24.0}  # data after the window start is excluded
 
     metrics = window_metrics(with_baselines, scales)
-    assert metrics["model"].tolist() == ["TFT", "Persistence", "Seasonal naive (12-month)"]
+    assert metrics["model"].tolist() == ["TFT", "Persistence", "Seasonal naive (12-month)", "Level + season"]
     tft = metrics.iloc[0]
     assert tft["MAE"] == pytest.approx((1 + 1 + 2) / 3)
     assert tft["MASE"] == pytest.approx((1 / 12 + 1 / 12 + 2 / 24) / 3)

@@ -19,7 +19,7 @@ from housing_forecast.features import (
     sanitize_column_names,
     target_cleaning_mask,
 )
-from housing_forecast.provenance import ModelArtifacts, load_card, utc_now
+from housing_forecast.provenance import ModelArtifacts, is_publishable, load_card, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -228,15 +228,19 @@ def _check_target_cleaning(df: pd.DataFrame, config: Config, report: ValidationR
 
 
 def _check_model_schema(df: pd.DataFrame, config: Config, report: ValidationReport) -> None:
-    """Every covariate the champion model was trained on must still exist in the source data."""
-    spec_path = ModelArtifacts.champion(config).feature_spec
+    """Every covariate the champion model was trained on should still exist in the source data.
+
+    Only blocks the run when that model produces the published forecast.
+    """
+    champion = ModelArtifacts.champion(config)
+    spec_path = champion.feature_spec
     if not spec_path.is_file():
         return
     spec = FeatureSpec.load(spec_path)
     available = set(sanitize_column_names(drop_lag_columns(df)[0].columns))
     missing = sorted(set(spec.impute_columns) - available)
     report.add(
-        "champion_features_present", ERROR, not missing,
+        "champion_features_present", ERROR if is_publishable(load_card(champion.model_card)) else WARNING, not missing,
         "all champion model covariates present" if not missing else f"source data lost columns {missing}",
         missing,
     )

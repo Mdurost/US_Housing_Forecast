@@ -1,3 +1,4 @@
+import json
 import socket
 import threading
 import time
@@ -10,9 +11,11 @@ from dashboard.api_client import ApiUnavailable, ForecastApiClient, NotAvailable
 from dashboard.charts import (
     accuracy_by_horizon,
     change_map,
+    change_phrase,
     comparison_figure,
     forecast_figure,
     outlook,
+    seasonal_phrase,
     state_name,
     state_outlook_table,
 )
@@ -86,6 +89,15 @@ def test_outlook_and_state_table(series):
     assert table["state"].tolist() == ["ca", "tx"]  # sorted by expected change, descending
     assert table.loc[1, "Change %"] == pytest.approx(-5.0)
     assert table.loc[0, "State"] == "California" and state_name("zz") == "ZZ"
+
+
+def test_small_changes_are_not_called_a_rise_or_fall():
+    assert "about the same" in change_phrase(0.4, "May 2027") and "about the same" in change_phrase(-0.9, "May 2027")
+    assert "rise about 2.5%" in change_phrase(2.5, "May 2027") and "fall about 3.0%" in change_phrase(-3.0, "May 2027")
+    dates = pd.to_datetime(["2026-12-01", "2027-06-01"])
+    text = seasonal_phrase(pd.DataFrame({"date": dates, "median_forecast": [100.0, 107.0]}))
+    assert "lowest around **December 2026**" in text and "highest around **June 2027**" in text and "7%" in text
+    assert seasonal_phrase(pd.DataFrame({"date": dates, "median_forecast": [100.0, 101.0]})) == ""
 
 
 def test_figures_build(series):
@@ -185,6 +197,31 @@ def test_dashboard_pages_render(live_api):
 
     at.switch_page("views/about.py").run()
     assert not at.exception and at.title[0].value == "About these forecasts"
+
+
+def test_statistical_forecast_is_described_as_such(outputs, live_api):
+    path = outputs.resolve(outputs.paths.output_dir) / "forecasts" / "forecast_metadata_2026-07.json"
+    methods = {"level_season": 3.0, "seasonal_naive": 4.0, "persistence": 4.3}
+    path.write_text(json.dumps({
+        "forecast_month": "2026-07", "generated_at": "2026-08-15T06:00:00Z", "model": {},
+        "forecaster": {"kind": "statistical", "id": "level_season", "label": "Recent price level", "backtest": {
+            "n_forecast_dates": 36, "first_forecast_date": "2023-07", "last_forecast_date": "2026-06",
+            "mape": methods, "national_mape": methods, "by_horizon": {"2": {"n": 9, "mape": 3.5}},
+        }},
+        "interval": {"calibrated": True, "tested_coverage_state": 0.91},
+    }))
+    at = _app().run()
+    assert not at.exception, at.exception
+    assert any("36 past monthly dates" in c.value and "91%" in c.value for c in at.caption)
+    assert any("off by about **3.5%**" in c.value for c in at.caption)
+    assert not at.warning
+    at.sidebar.selectbox[0].select("2026-06").run()  # made before the current method
+    assert any("since been replaced" in w.value for w in at.warning)
+    at.sidebar.selectbox[0].select("2026-07").run()
+    at.switch_page("views/quality.py").run()
+    assert not at.exception, at.exception
+    assert at.metric[0].label == "Average error in the replay" and at.metric[0].value == "3.0%"
+    assert "Model version" not in [m.label for m in at.metric]
 
 
 def test_history_window_selector(live_api):

@@ -138,9 +138,11 @@ class TrackingConfig:
 @dataclass
 class PromotionConfig:
     metric: str = "MASE"
-    baseline_model: str | None = "Seasonal naive (12-month)"
+    baseline_model: str | None = "Level + season"
     min_improvement: float = 0.02
     min_improvement_vs_baseline: float = 0.0
+    min_backtest_win_rate: float | None = 0.75
+    max_backtest_age_months: int = 6
 
 
 @dataclass
@@ -181,6 +183,15 @@ class AccuracyConfig:
 
 
 @dataclass
+class StatisticalConfig:
+    level_months: int = 3
+    seasonal_shrinkage: float = 0.5
+    min_history_months: int = 36
+    evaluation_origins: int = 36
+    calibration_origins: int = 36
+
+
+@dataclass
 class BacktestConfig:
     origins: int = 4
     spacing_months: int = 3
@@ -203,6 +214,7 @@ class Config:
     validation: ValidationConfig = field(default_factory=ValidationConfig)
     accuracy: AccuracyConfig = field(default_factory=AccuracyConfig)
     backtest: BacktestConfig = field(default_factory=BacktestConfig)
+    statistical: StatisticalConfig = field(default_factory=StatisticalConfig)
     project_root: Path = field(default_factory=Path.cwd)
 
     def resolve(self, path: Path | str) -> Path:
@@ -228,6 +240,7 @@ _SECTIONS: dict[str, type] = {
     "validation": ValidationConfig,
     "accuracy": AccuracyConfig,
     "backtest": BacktestConfig,
+    "statistical": StatisticalConfig,
 }
 
 

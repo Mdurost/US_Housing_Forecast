@@ -1,7 +1,9 @@
+import json
+
 import pandas as pd
 import pytest
 
-from housing_forecast.promote import decide, model_metric
+from housing_forecast.promote import check_backtest, decide, model_metric
 from housing_forecast.provenance import ModelArtifacts, git_info
 from housing_forecast.tracking import Tracker, flatten, metric_key, resolve_tracking_uri
 
@@ -25,6 +27,25 @@ def test_decide_compares_against_champion():
 def test_decide_min_improvement():
     assert not decide(candidate=0.34, baseline=None, champion=0.35, min_improvement=0.05).promote
     assert decide(candidate=0.33, baseline=None, champion=0.35, min_improvement=0.05).promote
+
+
+@pytest.mark.parametrize(
+    "summary, passed, reason",
+    [
+        (None, False, "no backtest"),
+        ({"tft_beats": {}, "n_origins": 4, "data_end_date": "2026-10-01"}, False, "no backtest"),
+        ({"tft_beats": {"Level + season": 4}, "n_origins": 4, "data_end_date": "2025-10-01"}, False, "months old"),
+        ({"tft_beats": {"Level + season": 2}, "n_origins": 4, "data_end_date": "2026-10-01"}, False, "2 of 4"),
+        ({"tft_beats": {"Level + season": 3}, "n_origins": 4, "data_end_date": "2026-10-01"}, True, "3 of 4"),
+    ],
+)
+def test_promotion_needs_a_recent_winning_backtest(config, summary, passed, reason):
+    if summary is not None:
+        directory = config.resolve(config.paths.output_dir) / "backtest"
+        directory.mkdir(parents=True)
+        (directory / "backtest_2026-10_summary.json").write_text(json.dumps(summary))
+    ok, detail = check_backtest(config, pd.Timestamp("2026-11-01"))
+    assert ok is passed and reason in detail
 
 
 def test_model_metric_lookup():

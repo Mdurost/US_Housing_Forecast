@@ -14,13 +14,14 @@ from housing_forecast.config import Config
 from housing_forecast.dataset import val_dataloader
 from housing_forecast.features import LISTING_WEIGHT
 from housing_forecast.modeling import resolve_accelerator
+from housing_forecast.seasonal import SEASON_LENGTH, level_plus_season
 
 logger = logging.getLogger(__name__)
 
-SEASON_LENGTH = 12
 MODEL_ROW = "TFT"
 PERSISTENCE_ROW = "Persistence"
 SEASONAL_ROW = "Seasonal naive (12-month)"
+LEVEL_SEASON_ROW = "Level + season"
 
 
 def forecast_metrics(
@@ -111,7 +112,7 @@ def predict_windows(
 
 
 def add_baselines(windows: pd.DataFrame, frame: pd.DataFrame, target: str) -> pd.DataFrame:
-    """Add ``persistence`` (last known value) and ``seasonal`` (same month last year) forecasts."""
+    """Add ``persistence`` (last value), ``seasonal`` (same month last year) and ``level_season`` forecasts."""
     history = frame.set_index(["state", "time_idx"])[target]
     out = windows.copy()
 
@@ -120,7 +121,16 @@ def add_baselines(windows: pd.DataFrame, frame: pd.DataFrame, target: str) -> pd
 
     out["persistence"] = lookup(out["origin_idx"])
     out["seasonal"] = lookup(out["time_idx"] - SEASON_LENGTH)
-    if out[["persistence", "seasonal"]].isna().any().any():
+    prices = np.log(frame.pivot(index="time_idx", columns="state", values=target).sort_index().ffill())
+    forecasts = {
+        origin: level_plus_season(prices.loc[:origin].to_numpy(), int(out["horizon"].max()))
+        for origin in out["origin_idx"].unique()
+    }
+    columns = prices.columns.get_indexer(out["state"])
+    out["level_season"] = [
+        float(np.exp(forecasts[o][h - 1, c])) for o, h, c in zip(out["origin_idx"], out["horizon"], columns)
+    ]
+    if out[["persistence", "seasonal", "level_season"]].isna().any().any():
         raise ValueError("Baselines contain missing forecasts.")
     return out
 
@@ -137,7 +147,7 @@ def seasonal_scales(frame: pd.DataFrame, target: str, before_idx: int) -> pd.Ser
 def window_metrics(
     windows: pd.DataFrame, scales: pd.Series, calibration: Calibration | None = None, model_name: str = MODEL_ROW
 ) -> pd.DataFrame:
-    """Metrics for the model and both baselines over identical forecasts. ``Coverage`` is the model's."""
+    """Metrics for the model and the baselines over identical forecasts. ``Coverage`` is the model's."""
 
     def tensor(values: pd.Series) -> torch.Tensor:
         return torch.from_numpy(values.to_numpy(copy=True))
@@ -146,7 +156,12 @@ def window_metrics(
     mask = torch.ones(len(windows), dtype=torch.bool)
     rows = [
         {"model": name, **forecast_metrics(tensor(windows[column]), actual, scale, mask), "Coverage": None}
-        for name, column in ((model_name, "median"), (PERSISTENCE_ROW, "persistence"), (SEASONAL_ROW, "seasonal"))
+        for name, column in (
+            (model_name, "median"),
+            (PERSISTENCE_ROW, "persistence"),
+            (SEASONAL_ROW, "seasonal"),
+            (LEVEL_SEASON_ROW, "level_season"),
+        )
     ]
     rows[0]["Coverage"] = interval_coverage(apply_calibration(windows, calibration))
     metrics = pd.DataFrame(rows).astype({"Coverage": float})

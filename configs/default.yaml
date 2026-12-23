@@ -127,8 +127,13 @@ tracking:
 promotion:
   metric: MASE
   # The candidate must beat this baseline on the never-seen test year (null disables the check).
-  baseline_model: Seasonal naive (12-month)
+  # "Level + season" is the statistical forecast that is published until a model beats it.
+  baseline_model: Level + season
   min_improvement_vs_baseline: 0.0
+  # One test year can flatter a model by luck: it must also beat the baseline at this share of the
+  # forecast dates in a recent `housing-forecast backtest` (null disables the check).
+  min_backtest_win_rate: 0.75
+  max_backtest_age_months: 6
   # Required relative improvement over the current champion (0.0 = any improvement).
   min_improvement: 0.02
 
@@ -163,3 +168,12 @@ accuracy:
 backtest:
   origins: 4
   spacing_months: 3
+
+# Published forecast: recent seasonally adjusted price level + usual seasonal pattern. Falls back to
+# "same month last year" automatically if that has been more accurate over the evaluation dates.
+statistical:
+  level_months: 3
+  seasonal_shrinkage: 0.5     # 0 = each state's own seasonal pattern, 1 = one pattern for all states
+  min_history_months: 36
+  evaluation_origins: 36      # past forecast dates replayed to compare methods and check the range
+  calibration_origins: 36     # past forecast dates whose errors set the width of the range
