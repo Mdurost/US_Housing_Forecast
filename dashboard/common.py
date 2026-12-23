@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import os
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -14,8 +16,31 @@ HISTORY_OPTIONS = {"2 years": 24, "5 years": 60, "All (since 2018)": 600}
 DEFAULT_STATES = ["ca", "tx", "fl"]
 
 
-def api_url() -> str:
-    return os.environ.get("HOUSING_FORECAST_API_URL", "http://localhost:8000")
+# A month's data is normally out, and the forecast updated, by this day of the following month.
+UPDATE_DUE_DAY = 20
+
+
+def source() -> str:
+    """Where forecasts come from: an API address if configured, otherwise the published files."""
+    default = os.environ.get("HOUSING_FORECAST_DATA_DIR") or str(Path(__file__).resolve().parents[1] / "published")
+    return os.environ.get("HOUSING_FORECAST_API_URL") or default
+
+
+def today() -> dt.date:
+    return dt.datetime.now(dt.timezone.utc).date()
+
+
+def next_update_due(tag: str) -> dt.date:
+    """When the forecast after the one based on data through ``tag`` should be available."""
+    return (pd.Timestamp(tag + "-01") + pd.DateOffset(months=2, days=UPDATE_DUE_DAY - 1)).date()
+
+
+def is_overdue(tag: str) -> bool:
+    return today() > next_update_due(tag)
+
+
+def day_label(day: dt.date) -> str:
+    return f"{day:%B} {day.day}, {day.year}"
 
 
 def cache_ttl() -> int:
@@ -23,18 +48,22 @@ def cache_ttl() -> int:
 
 
 @st.cache_resource
-def _client(url: str) -> ForecastApiClient:
-    return ForecastApiClient(url)
+def _client(location: str):
+    if location.startswith(("http://", "https://")):
+        return ForecastApiClient(location)
+    from dashboard.file_client import FileForecastClient
+
+    return FileForecastClient(location)
 
 
 @st.cache_data(ttl=cache_ttl(), show_spinner=False)
-def _fetch(url: str, method: str, *args):
-    return getattr(_client(url), method)(*args)
+def _fetch(location: str, method: str, *args):
+    return getattr(_client(location), method)(*args)
 
 
 def fetch(method: str, *args):
-    """Call a ForecastApiClient method; results are cached per API URL for DASHBOARD_CACHE_TTL seconds."""
-    return _fetch(api_url(), method, *args)
+    """Call a ForecastApiClient method; results are cached per source for DASHBOARD_CACHE_TTL seconds."""
+    return _fetch(source(), method, *args)
 
 
 def money(value: float) -> str:

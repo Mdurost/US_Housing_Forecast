@@ -31,7 +31,10 @@ US_Housing_Forecast/
 ├── dashboard/                        # Streamlit dashboard (app.py, views/, API client, charts, Dockerfile)
 ├── monitoring/                       # Prometheus config + alert rules, Alertmanager, Grafana dashboard
 ├── .streamlit/config.toml            # Dashboard theme and server settings
-├── .github/workflows/ci.yml          # CI: lint, tests, Docker images, monitoring configs, Airflow DAG
+├── .github/workflows/ci.yml          # CI: lint, tests, Docker images, Airflow DAG
+├── .github/workflows/update-forecast.yml  # Monthly job: download, validate, forecast, commit to published/
+├── published/                        # Forecast files the public dashboard reads (written by the monthly job)
+├── requirements-publish.txt          # The monthly job's few dependencies (no PyTorch)
 ├── LICENSE
 ├── configs/default.yaml              # All paths, data sources, and hyperparameters
 ├── src/housing_forecast/             # Production pipeline (importable package + CLI)
@@ -232,8 +235,25 @@ pytest -m "not slow" # skip the smoke tests
 5. **monitoring-config:** validates the Prometheus config and alert rules (`promtool`), the rendered Alertmanager config with and without email (`amtool`), and the Grafana dashboard JSON.
 6. **airflow-dag:** builds the Airflow image and checks that the DAG imports and has the expected task graph (ingest → validate → train → promote → predict, plus accuracy).
 
-### Scheduled pipeline (Airflow) + API (FastAPI) + dashboard (Streamlit)
-`docker compose` runs the production setup:
+### Live dashboard: monthly job (GitHub Actions) + hosting (Streamlit Community Cloud)
+This is how the public site runs. There is no server to maintain.
+
+1. [`update-forecast.yml`](.github/workflows/update-forecast.yml) runs on the 10th of each month, with backup runs on the 15th and 20th. It downloads and validates the data, builds the forecast, and commits it to `published/` when there is a new month. It takes a few minutes and needs no secrets.
+2. Streamlit Community Cloud hosts `dashboard/app.py` from `main`, reads `published/`, and refreshes when the job commits.
+
+**First-time setup:** merge to `main`, sign in at [share.streamlit.io](https://share.streamlit.io) with GitHub, and create an app with repository `Mdurost/US_Housing_Forecast`, branch `main`, file `dashboard/app.py`, and Python 3.13 under *Advanced settings*.
+
+**When something goes wrong:** a failed run publishes nothing, so the site keeps the last good forecast. Once an update is overdue (after the 20th), the dashboard tells visitors. The job also fails on purpose when the month's data still isn't out by the 20th, or when published forecasts turn out worse than the `accuracy:` thresholds. GitHub emails about failed runs if *Settings → Notifications → Actions* is on for your account.
+
+**Run it by hand:** *Actions → Monthly forecast update → Run workflow*, or locally:
+```powershell
+python -m housing_forecast --set paths.output_dir=published --set tracking.enabled=false run --skip-train
+```
+
+### Optional self-hosting: Airflow + API (FastAPI) + dashboard (Docker)
+The live site doesn't use this stack. It is for running everything, including TFT training, on your own server.
+
+`docker compose` runs:
 
 | Service | URL | Role |
 |---|---|---|
@@ -322,18 +342,18 @@ Alert rules ([`monitoring/prometheus/alerts.yml`](monitoring/prometheus/alerts.y
 | `HousingForecastAccuracyDegraded` | realized accuracy breached its thresholds |
 
 ### Dashboard
-A public, read-only [Streamlit](https://streamlit.io) app for first-time home buyers. It only calls the public API endpoints, so it needs no PyTorch and no secrets. Pages:
+A public, read-only [Streamlit](https://streamlit.io) app for first-time home buyers. It reads the files in `published/`, or the API when `HOUSING_FORECAST_API_URL` is set, so it needs no PyTorch and no secrets. Pages:
 - **Overview:** typical US listing price today vs. in 12 months, an 80% likely range, a plain-language summary, a history-plus-forecast chart, a US map of expected changes by state, and the biggest expected increases and decreases.
 - **Compare states:** choose up to 8 states to compare on one chart; per-state charts with ranges; a table of all states; CSV download.
 - **Model & data quality:** model version and holdout accuracy, how accurate past forecasts have been (average error by months ahead, range coverage, bias), and the latest data checks.
 - **About:** method, how to read the range, limitations and disclaimer.
 
-Run it locally against a running API:
+Run it locally:
 ```powershell
-$env:HOUSING_FORECAST_API_URL = "http://localhost:8000"
-streamlit run dashboard/app.py      # http://localhost:8501
+streamlit run dashboard/app.py      # http://localhost:8501, reads published/
+$env:HOUSING_FORECAST_API_URL = "http://localhost:8000"   # optional: read from a running API instead
 ```
-API responses are cached for `DASHBOARD_CACHE_TTL` seconds (default 300), shared across all visitors. That keeps the dashboard well inside the API rate limit; **Refresh data** in the sidebar clears the cache.
+Data is cached for `DASHBOARD_CACHE_TTL` seconds (default 300), shared across all visitors. That keeps the dashboard well inside the API rate limit; **Refresh data** in the sidebar clears the cache.
 
 ### Docker
 The image packages the CLI with CPU PyTorch by default. Data, models, outputs and the MLflow store are mounted from the host, so results persist after the container exits.

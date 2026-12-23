@@ -1,18 +1,21 @@
-"""US Housing Price Outlook: a Streamlit dashboard on top of the forecast API.
+"""US Housing Price Outlook: a public Streamlit dashboard.
 
 Run locally from the repository root:
-    streamlit run dashboard/app.py      # API at HOUSING_FORECAST_API_URL (default http://localhost:8000)
+    streamlit run dashboard/app.py
+
+It reads the files in published/, or the forecast API when HOUSING_FORECAST_API_URL is set.
 """
 
 import sys
 from pathlib import Path
 
+import pandas as pd
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dashboard.api_client import ApiUnavailable, NotAvailable
-from dashboard.common import HISTORY_OPTIONS, fetch, month_label
+from dashboard.common import HISTORY_OPTIONS, day_label, fetch, is_overdue, month_label, next_update_due
 
 st.set_page_config(page_title="US Housing Price Outlook", page_icon="🏠", layout="wide")
 
@@ -35,6 +38,14 @@ def sidebar() -> str:
     if st.sidebar.button("Refresh data", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
+    generated = fetch("national_forecast", months[0])[2].get("generated_at")
+    updated = f"Updated {day_label(pd.Timestamp(generated))}. " if generated else ""
+    if is_overdue(months[0]):
+        st.warning(f"**The latest monthly update is late.** The newest forecast uses data through "
+                   f"{month_label(months[0])}, so recent price changes are not included.")
+    else:
+        updated += f"Next update expected by {day_label(next_update_due(months[0]))}."
+    st.sidebar.caption(updated)
     st.sidebar.caption(
         "Median **listing** price (asking price), not sale price. Forecasts are estimates, not financial advice."
     )

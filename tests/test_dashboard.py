@@ -1,3 +1,4 @@
+import datetime as dt
 import json
 import socket
 import threading
@@ -19,6 +20,8 @@ from dashboard.charts import (
     state_name,
     state_outlook_table,
 )
+from dashboard.common import is_overdue, next_update_due
+from dashboard.file_client import FileForecastClient
 from fastapi.testclient import TestClient
 from streamlit.testing.v1 import AppTest
 
@@ -147,6 +150,7 @@ def live_api(outputs, monkeypatch):
     while not server.started and time.time() < deadline:
         time.sleep(0.05)
     monkeypatch.setenv("HOUSING_FORECAST_API_URL", f"http://127.0.0.1:{port}")
+    monkeypatch.setattr("dashboard.common.today", lambda: dt.date(2026, 8, 25))
     st.cache_data.clear()
     st.cache_resource.clear()
     yield
@@ -222,6 +226,47 @@ def test_statistical_forecast_is_described_as_such(outputs, live_api):
     assert not at.exception, at.exception
     assert at.metric[0].label == "Average error in the replay" and at.metric[0].value == "3.0%"
     assert "Model version" not in [m.label for m in at.metric]
+
+
+def test_file_client_matches_the_api(api, outputs):
+    files = FileForecastClient(str(outputs.resolve(outputs.paths.output_dir)))
+    assert files.forecast_months() == api.forecast_months()
+    for tag in ("latest", "2026-07"):
+        ours, theirs = files.national_forecast(tag), api.national_forecast(tag)
+        pd.testing.assert_frame_equal(ours[0], theirs[0], check_dtype=False)
+        assert ours[1:] == theirs[1:]
+        for method in ("state_forecasts", "national_history", "state_history"):
+            pd.testing.assert_frame_equal(
+                getattr(files, method)(tag).reset_index(drop=True), getattr(api, method)(tag), check_dtype=False
+            )
+    assert files.validation() == api.validation() and files.accuracy() == api.accuracy()
+    with pytest.raises(NotAvailable, match="re-run predict"):
+        files.state_history("2026-06")
+    with pytest.raises(NotAvailable):
+        files.national_forecast("1999-01")
+
+
+def test_dashboard_runs_from_files_and_flags_late_updates(outputs, monkeypatch):
+    monkeypatch.delenv("HOUSING_FORECAST_API_URL", raising=False)
+    monkeypatch.setenv("HOUSING_FORECAST_DATA_DIR", str(outputs.resolve(outputs.paths.output_dir)))
+    monkeypatch.setattr("dashboard.common.today", lambda: dt.date(2026, 9, 20))
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    at = _app().run()
+    assert not at.exception, at.exception
+    assert not at.warning and len(_charts(at)) == 3
+    assert any("Next update expected by September 20, 2026" in c.value for c in at.sidebar.caption)
+    monkeypatch.setattr("dashboard.common.today", lambda: dt.date(2026, 9, 21))
+    at.run()
+    assert "update is late" in at.warning[0].value and "July 2026" in at.warning[0].value
+    st.cache_data.clear()
+    st.cache_resource.clear()
+
+
+def test_next_update_due_crosses_the_year_end(monkeypatch):
+    assert next_update_due("2026-11") == dt.date(2027, 1, 20)
+    monkeypatch.setattr("dashboard.common.today", lambda: dt.date(2026, 12, 31))
+    assert not is_overdue("2026-11") and is_overdue("2026-10")
 
 
 def test_history_window_selector(live_api):

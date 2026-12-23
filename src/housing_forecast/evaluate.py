@@ -12,9 +12,9 @@ from pytorch_forecasting import TemporalFusionTransformer, TimeSeriesDataSet
 from housing_forecast.calibration import Calibration, apply_calibration, interval_coverage
 from housing_forecast.config import Config
 from housing_forecast.dataset import val_dataloader
-from housing_forecast.features import LISTING_WEIGHT
 from housing_forecast.modeling import resolve_accelerator
 from housing_forecast.seasonal import SEASON_LENGTH, level_plus_season
+from housing_forecast.tables import interval_quantiles, national_weights
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +39,6 @@ def forecast_metrics(
         "RMSE": torch.sqrt(errors.square()[valid_mask].mean()).item(),
         "MAPE": (absolute[valid_mask] / actual[valid_mask].abs().clamp_min(1e-6)).mean().item() * 100,
     }
-
-
-def interval_quantiles(config: Config) -> tuple[float, float]:
-    """Lower/upper quantile of the central ``forecast.interval_coverage`` range, e.g. (0.1, 0.9)."""
-    tail = (1 - config.forecast.interval_coverage) / 2
-    return round(tail, 6), round(1 - tail, 6)
 
 
 def quantile_position(model: TemporalFusionTransformer, q: float) -> int:
@@ -167,16 +161,6 @@ def window_metrics(
     metrics = pd.DataFrame(rows).astype({"Coverage": float})
     metrics.attrs["n"] = len(windows)
     return metrics
-
-
-def national_weights(frame: pd.DataFrame, idx: int, weighting: str) -> pd.Series:
-    """State weights as known in month ``idx``."""
-    latest = frame.loc[frame["time_idx"] == idx].set_index("state")
-    if weighting == "listings" and LISTING_WEIGHT in latest:
-        return latest[LISTING_WEIGHT].astype(float)
-    if weighting not in ("listings", "equal"):
-        raise ValueError(f"Unknown national weighting {weighting!r}; expected 'listings' or 'equal'.")
-    return pd.Series(1.0, index=latest.index)
 
 
 def national_windows(windows: pd.DataFrame, frame: pd.DataFrame, weighting: str) -> pd.DataFrame:

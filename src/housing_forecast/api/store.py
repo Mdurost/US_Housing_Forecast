@@ -77,8 +77,35 @@ class ForecastStore:
     def states(self, tag: str) -> pd.DataFrame:
         return self._frame(self.forecast_dir / f"state_forecast_{tag}.csv")
 
-    def history(self, tag: str) -> pd.DataFrame:
-        return self._frame(self.forecast_dir / f"state_history_{tag}.csv")
+    def history(self, tag: str, months: int | None = None) -> pd.DataFrame:
+        """State prices the forecast was built from, optionally only the newest ``months``."""
+        try:
+            frame = self._frame(self.forecast_dir / f"state_history_{tag}.csv")
+        except NotFound as exc:
+            raise NotFound(f"No history saved with forecast {tag}; re-run predict.") from exc
+        return frame if months is None else frame[frame["date"] > frame["date"].max() - pd.DateOffset(months=months)]
+
+    def national_history(self, tag: str, months: int | None = None) -> pd.DataFrame:
+        """National series, weighting states exactly like the national forecast."""
+        frame = self.history(tag, months)
+        weights = pd.Series(1.0, index=frame.index)
+        if self.method(tag).get("national_weighting") == "listings" and "listing_weight" in frame:
+            # The forecast's weights (newest month) for every month, so a changing mix of
+            # listings between states doesn't look like a price change.
+            newest = frame[frame["date"] == frame["date"].max()].set_index("state")["listing_weight"]
+            weights = frame["state"].map(newest)
+        totals = pd.DataFrame({
+            "date": frame["date"], "value": frame["median_listing_price"] * weights, "weight": weights
+        }).groupby("date").sum()
+        return (totals["value"] / totals["weight"]).rename("median_listing_price").reset_index()
+
+    def method(self, tag: str) -> dict[str, Any]:
+        """How a forecast was made and tested; empty for forecasts saved before this was recorded."""
+        metadata = self.forecast_metadata(tag)
+        keys = ("generated_at", "forecaster", "target", "national_weighting", "interval")
+        if not any(k in metadata for k in keys[1:]):
+            return {}
+        return {k: metadata[k] for k in keys if k in metadata}
 
     def forecast_metadata(self, tag: str) -> dict[str, Any]:
         path = self.forecast_dir / f"forecast_metadata_{tag}.json"

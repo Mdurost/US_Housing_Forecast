@@ -19,10 +19,9 @@ import pandas as pd
 
 from housing_forecast.calibration import conformal_quantile
 from housing_forecast.config import Config
-from housing_forecast.evaluate import interval_quantiles, national_weights
 from housing_forecast.features import LISTING_WEIGHT, state_panel, time_index
-from housing_forecast.predict import Forecast, _quantile_column
 from housing_forecast.seasonal import level_plus_season, seasonal_naive
+from housing_forecast.tables import Forecast, interval_quantiles, national_weights, quantile_column
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +186,7 @@ def statistical_forecast(raw: pd.DataFrame, config: Config) -> StatisticalForeca
     national_median = median @ (weights[-1] / weights[-1].sum())
     last_date = dates[latest]
     future = [last_date + pd.DateOffset(months=h) for h in range(1, horizon + 1)]
-    lower, upper = (_quantile_column(q) for q in interval_quantiles(config))
+    lower, upper = (quantile_column(q) for q in interval_quantiles(config))
     states = prices.columns.to_numpy()
     state_table = pd.DataFrame({
         "state": np.repeat(states, horizon),

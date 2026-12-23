@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
@@ -11,18 +10,12 @@ from pytorch_forecasting import TemporalFusionTransformer
 
 from housing_forecast.calibration import Calibration, apply_calibration
 from housing_forecast.config import Config
-from housing_forecast.evaluate import interval_quantiles, national_weights, quantile_position
+from housing_forecast.evaluate import quantile_position
 from housing_forecast.features import FeatureSpec, holiday_month_flags, time_index
 from housing_forecast.modeling import resolve_accelerator
+from housing_forecast.tables import Forecast, interval_quantiles, national_weights, quantile_column
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class Forecast:
-    state: pd.DataFrame
-    national: pd.DataFrame
-    last_observed_date: pd.Timestamp
 
 
 def build_future_frame(
@@ -51,13 +44,9 @@ def build_future_frame(
     return pd.concat([encoder, decoder], ignore_index=True)
 
 
-def _quantile_column(q: float) -> str:
-    return "median_forecast" if np.isclose(q, 0.5) else f"q{round(q * 100):02d}"
-
-
 def _calibrate(frame: pd.DataFrame, config: Config, calibration: Calibration | None, national: bool) -> pd.DataFrame:
     """Widen the reported central interval; other quantiles are left as the model produced them."""
-    lower, upper = (_quantile_column(q) for q in interval_quantiles(config))
+    lower, upper = (quantile_column(q) for q in interval_quantiles(config))
     if calibration is None or not {lower, upper, "median_forecast"} <= set(frame.columns):
         return frame
     names = {lower: "lower", upper: "upper", "median_forecast": "median"}
@@ -117,7 +106,7 @@ def forecast(
 
     state = pd.DataFrame({"state": np.repeat(states, horizon), "horizon": np.tile(np.arange(1, horizon + 1), len(states))})
     for q in config.forecast.quantiles_to_report:
-        state[_quantile_column(q)] = predictions[:, :, quantile_position(model, q)].reshape(-1)
+        state[quantile_column(q)] = predictions[:, :, quantile_position(model, q)].reshape(-1)
 
     weights = national_weights(frame, int(frame["time_idx"].max()), config.forecast.national_weighting)
     result = assemble_forecast(state, weights, frame["date"].max(), config, calibration)

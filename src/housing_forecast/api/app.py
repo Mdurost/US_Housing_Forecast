@@ -205,13 +205,6 @@ def create_app(
         card = store.champion_card()
         return {k: card.get(k) for k in ("mlflow_run_id", "registered_version", "created_at", "promoted_at")}
 
-    def method_info(tag: str) -> dict[str, Any]:
-        metadata = store.forecast_metadata(tag)
-        keys = ("generated_at", "forecaster", "target", "national_weighting", "interval")
-        if not any(k in metadata for k in keys[1:]):
-            return {}
-        return {k: metadata[k] for k in keys if k in metadata}
-
     def airflow_error(exc: AirflowError) -> HTTPException:
         code = exc.status_code if exc.status_code in (404, 409, 503) else status.HTTP_502_BAD_GATEWAY
         return HTTPException(code, f"Airflow: {exc.detail}")
@@ -376,7 +369,7 @@ def create_app(
         except NotFound as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
         return ForecastResponse(
-            forecast_month=tag, model=model_info(tag), method=method_info(tag), rows=_records(frame)
+            forecast_month=tag, model=model_info(tag), method=store.method(tag), rows=_records(frame)
         )
 
     @router.get("/forecasts/{tag}/states", response_model=ForecastResponse, tags=["forecasts"])
@@ -389,16 +382,7 @@ def create_app(
         rows = _records(frame, state)
         if state and not rows:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"No forecasts for state(s) {state}.")
-        return ForecastResponse(forecast_month=tag, model=model_info(tag), method=method_info(tag), rows=rows)
-
-    def _history(tag: str) -> tuple[str, pd.DataFrame]:
-        tag = tag_or_404(tag)
-        try:
-            return tag, store.history(tag)
-        except NotFound as exc:
-            raise HTTPException(
-                status.HTTP_404_NOT_FOUND, f"No history saved with forecast {tag}; re-run predict."
-            ) from exc
+        return ForecastResponse(forecast_month=tag, model=model_info(tag), method=store.method(tag), rows=rows)
 
     @router.get("/history/{tag}/states", response_model=HistoryResponse, tags=["forecasts"])
     def state_history(
@@ -407,8 +391,11 @@ def create_app(
         months: Annotated[int, Query(ge=1, le=600, description="Most recent N months")] = 60,
     ) -> HistoryResponse:
         """Observed state-level median listing prices the forecast was built from."""
-        tag, frame = _history(tag)
-        frame = frame[frame["date"] > frame["date"].max() - pd.DateOffset(months=months)]
+        tag = tag_or_404(tag)
+        try:
+            frame = store.history(tag, months)
+        except NotFound as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
         rows = _records(frame, state)
         if state and not rows:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"No history for state(s) {state}.")
@@ -420,18 +407,11 @@ def create_app(
         months: Annotated[int, Query(ge=1, le=600, description="Most recent N months")] = 60,
     ) -> HistoryResponse:
         """Observed national series, weighting states exactly like the national forecast."""
-        tag, frame = _history(tag)
-        frame = frame[frame["date"] > frame["date"].max() - pd.DateOffset(months=months)]
-        weights = pd.Series(1.0, index=frame.index)
-        if method_info(tag).get("national_weighting") == "listings" and "listing_weight" in frame:
-            # The forecast's weights (newest month) for every month, so a changing mix of
-            # listings between states doesn't look like a price change.
-            newest = frame[frame["date"] == frame["date"].max()].set_index("state")["listing_weight"]
-            weights = frame["state"].map(newest)
-        totals = pd.DataFrame({
-            "date": frame["date"], "value": frame["median_listing_price"] * weights, "weight": weights
-        }).groupby("date").sum()
-        national = (totals["value"] / totals["weight"]).rename("median_listing_price").reset_index()
+        tag = tag_or_404(tag)
+        try:
+            national = store.national_history(tag, months)
+        except NotFound as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
         return HistoryResponse(forecast_month=tag, rows=_records(national))
 
     # -------------------------------------------------------------- data quality
