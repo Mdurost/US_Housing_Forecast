@@ -13,11 +13,13 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from housing_forecast import __version__
 from housing_forecast.config import Config
 
 logger = logging.getLogger(__name__)
 
-_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+# Don't imitate a browser: FRED's bot protection leaves such requests hanging until they time out.
+_USER_AGENT = f"us-housing-forecast/{__version__} (+https://github.com/Mdurost/US_Housing_Forecast)"
 _EXCEL_SUFFIXES = (".xlsx", ".xls")
 
 
