@@ -204,6 +204,11 @@ def combine_census(census_2010s: pd.DataFrame, census_2020s: pd.DataFrame) -> pd
     return combined
 
 
+def published_census_year(dates: pd.Series, release_month: int) -> pd.Series:
+    """Newest census estimate year already published in each month (year Y is released during Y+1)."""
+    return dates.dt.year - 1 - (dates.dt.month < release_month).astype(int)
+
+
 def merge_realtor(realtor: pd.DataFrame, hotness: pd.DataFrame) -> pd.DataFrame:
     hotness = dedupe_realtor_hotness(realtor, hotness)
     merged = pd.merge(realtor, hotness, how="outer", on=["month_date_yyyymm", "county_fips"])
@@ -263,7 +268,7 @@ def build_panel(sources: dict[str, pd.DataFrame], config: Config) -> pd.DataFram
     panel = panel.merge(mortgage.rename(columns={"Month": "date"}), on="date", how="left")
     panel = panel.merge(economic, on="date", how="left", validate="many_to_one")
     panel = panel.merge(supply, on="date", how="left", validate="many_to_one")
-    panel["year"] = panel["date"].dt.year
+    panel["year"] = published_census_year(panel["date"], ingest.census_release_month)
     panel = panel.merge(census, on=["county_fips", "year"], how="left", validate="many_to_one")
     panel = panel.drop(columns=["year", "county_name"], errors="ignore")
 

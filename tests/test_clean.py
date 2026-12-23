@@ -9,6 +9,7 @@ from housing_forecast.clean import (
     clean_supply_indicators,
     drop_lag_columns,
     fill_missing_months,
+    published_census_year,
     standardize_panel,
 )
 
@@ -74,6 +75,11 @@ def test_census_wide_to_long_keeps_counties_only():
     assert out["county_fips"].unique().tolist() == ["06037"]
     assert out["year"].tolist() == [2020, 2021]
     assert out["population"].tolist() == [10_000_000, 9_900_000]
+
+
+def test_census_year_only_uses_published_estimates():
+    dates = pd.Series(pd.to_datetime(["2026-05-01", "2026-06-01", "2026-12-01"]))
+    assert published_census_year(dates, release_month=6).tolist() == [2024, 2025, 2025]
 
 
 def test_standardize_panel_nulls_negatives_and_rejects_duplicates():

@@ -1,0 +1,18 @@
+{
+  "evaluated_at": "2026-12-23T19:18:23Z",
+  "actuals_through": "2026-11-01",
+  "thresholds": {
+    "lookback_months": 12,
+    "min_observations": 50,
+    "min_skill_vs_seasonal_naive": 0.0,
+    "min_interval_coverage": 0.65,
+    "max_mape": null
+  },
+  "champion_run_id": "statistical:level_season",
+  "overall": null,
+  "recent": null,
+  "by_forecast_month": {},
+  "by_horizon": {},
+  "alerts": [],
+  "status": "no_data"
+}

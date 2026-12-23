@@ -1,0 +1,8 @@
+# Everything the monthly update needs (.github/workflows/update-forecast.yml): no PyTorch, no MLflow.
+# Keep the versions in step with requirements.txt.
+numpy==2.4.4
+pandas==3.0.2
+requests==2.33.1
+openpyxl==3.1.5
+holidays==0.96
+PyYAML==6.0.3

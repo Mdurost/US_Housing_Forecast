@@ -11,6 +11,9 @@ paths:
   model_checkpoint: models/tft_housing.ckpt             # champion (production) model used by `predict`
   feature_spec: models/feature_spec.json                 # fitted feature state saved with the model
   model_card: models/model_card.json                     # provenance: data hash, git commit, metrics, run id
+  eval_checkpoint: models/tft_housing_eval.ckpt          # same method trained without the test year; used for scoring
+  eval_feature_spec: models/feature_spec_eval.json
+  calibration: models/calibration.json                   # interval widening fitted on the validation year
   candidate_dir: models/candidate                        # `train` writes here; `promote` copies to models/
   archive_dir: models/archive                            # previous champions, kept for rollback
   checkpoint_dir: checkpoints
@@ -37,6 +40,9 @@ ingest:
   # The deployed model was trained without housing starts (the original notebook
   # dropped them unintentionally). Set to true and retrain to include them.
   include_housing_starts: false
+  # Census publishes year Y county estimates in the first half of Y+1. A month only uses estimates
+  # already published: from this month on, last year's; before it, the year before's.
+  census_release_month: 6
   # Months missing from FRED, filled from an earlier month (target: source).
   economic_month_fills:
     "2025-10-01": "2025-09-01"
@@ -48,6 +54,16 @@ features:
   missing_indicator_threshold: 0.01
   identifier_columns: [county_fips, city, county_name, cbsa_code, cbsa_title]
   excluded_unknown_reals: [year, time_idx, quality_flag, cbsa_code]
+  # State price = county medians weighted by active listings ("mean" = every county counts equally).
+  aggregation: listing_weighted
+  weight_column: active_listing_count
+  # County prices treated as missing when building the state price (null disables cleaning).
+  target_cleaning:
+    min_listings: 5
+    min_price: 10000
+    max_price: 20000000
+    max_ratio_to_trailing_median: 3.0   # vs the county's own previous 12 months
+    quality_flag_weight: 0.25           # weight multiplier for rows Realtor.com flags as low quality
 
 dataset:
   max_encoder_length: 36
@@ -73,6 +89,7 @@ trainer:
   gradient_clip_val: 0.15761934729549992
   early_stopping_patience: 10
   early_stopping_min_delta: 0.0001
+  refit_on_full_data: true   # after scoring, retrain on every month before deploying
 
 tuning:
   study_name: tft_housing_v2
@@ -94,6 +111,8 @@ tuning:
 
 forecast:
   quantiles_to_report: [0.1, 0.5, 0.9]
+  interval_coverage: 0.8
+  national_weighting: listings   # listings | equal
 
 tracking:
   enabled: true
@@ -107,7 +126,54 @@ tracking:
 
 promotion:
   metric: MASE
-  # The candidate must beat this baseline on the hold-out window (null disables the check).
-  baseline_model: Seasonal naive (12-month)
+  # The candidate must beat this baseline on the never-seen test year (null disables the check).
+  # "Level + season" is the statistical forecast that is published until a model beats it.
+  baseline_model: Level + season
+  min_improvement_vs_baseline: 0.0
+  # One test year can flatter a model by luck: it must also beat the baseline at this share of the
+  # forecast dates in a recent `housing-forecast backtest` (null disables the check).
+  min_backtest_win_rate: 0.75
+  max_backtest_age_months: 6
   # Required relative improvement over the current champion (0.0 = any improvement).
-  min_improvement: 0.0
+  min_improvement: 0.02
+
+validation:
+  required_columns: [date, county_fips, state, median_listing_price]
+  critical_columns:
+    - median_listing_price
+    - active_listing_count
+    - median_days_on_market
+    - new_listing_count
+    - pending_listing_count
+    - median_listing_price_per_square_foot
+  max_critical_missing_fraction: 0.2
+  min_states_latest_month: 51
+  max_row_drop_fraction: 0.2
+  target_min: 10000
+  target_max: 50000000
+  max_target_out_of_range_fraction: 0.01
+  max_staleness_months: 6
+  warn_staleness_months: 3
+  warn_state_price_change: 0.3
+  warn_missing_increase: 0.25
+  warn_target_cleaned_fraction: 0.1
+
+accuracy:
+  lookback_months: 12
+  min_observations: 50
+  min_skill_vs_seasonal_naive: 0.0   # alert when worse than "same month last year"
+  min_interval_coverage: 0.65        # nominal is 0.8
+  max_mape: null
+
+backtest:
+  origins: 4
+  spacing_months: 3
+
+# Published forecast: recent seasonally adjusted price level + usual seasonal pattern. Falls back to
+# "same month last year" automatically if that has been more accurate over the evaluation dates.
+statistical:
+  level_months: 3
+  seasonal_shrinkage: 0.5     # 0 = each state's own seasonal pattern, 1 = one pattern for all states
+  min_history_months: 36
+  evaluation_origins: 36      # past forecast dates replayed to compare methods and check the range
+  calibration_origins: 36     # past forecast dates whose errors set the width of the range

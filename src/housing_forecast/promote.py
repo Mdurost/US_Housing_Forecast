@@ -10,15 +10,19 @@ from pathlib import Path
 
 import pandas as pd
 
-from housing_forecast.artifacts import load_model_and_frame
+from housing_forecast.artifacts import load_calibration, load_eval_model_and_frame
 from housing_forecast.config import Config
-from housing_forecast.evaluate import evaluate
+from housing_forecast.evaluate import (
+    MODEL_ROW,
+    add_baselines,
+    predict_windows,
+    seasonal_scales,
+    window_metrics,
+)
 from housing_forecast.provenance import ModelArtifacts, load_card, save_card, utc_now
 from housing_forecast.tracking import MODEL_ARTIFACT_PATH, Tracker, metric_key
 
 logger = logging.getLogger(__name__)
-
-MODEL_ROW = "TFT"
 
 
 @dataclass
@@ -42,10 +46,15 @@ def decide(
     champion: float | None,
     min_improvement: float = 0.0,
     metric: str = "MASE",
+    min_improvement_vs_baseline: float = 0.0,
 ) -> PromotionDecision:
     """Lower is better. Candidate must beat the baseline (if given) and improve on the champion."""
-    if baseline is not None and not candidate < baseline:
-        return PromotionDecision(False, f"candidate {metric} {candidate:.4f} does not beat baseline {baseline:.4f}")
+    if baseline is not None and not candidate < baseline * (1 - min_improvement_vs_baseline):
+        return PromotionDecision(
+            False,
+            f"candidate {metric} {candidate:.4f} does not beat baseline {baseline:.4f}"
+            + (f" by {min_improvement_vs_baseline:.1%}" if min_improvement_vs_baseline else ""),
+        )
     if champion is None:
         return PromotionDecision(True, f"no current champion; candidate {metric} {candidate:.4f}")
     threshold = champion * (1 - min_improvement)
@@ -58,6 +67,25 @@ def decide(
     return PromotionDecision(True, f"candidate {metric} {candidate:.4f} beats champion {champion:.4f}")
 
 
+def check_backtest(config: Config, data_end: pd.Timestamp) -> tuple[bool, str]:
+    """Whether a recent rolling backtest shows the model beating the baseline at enough forecast dates."""
+    p = config.promotion
+    if p.min_backtest_win_rate is None or not p.baseline_model:
+        return True, "backtest check disabled"
+    paths = sorted((config.resolve(config.paths.output_dir) / "backtest").glob("backtest_*_summary.json"))
+    summary = json.loads(paths[-1].read_text(encoding="utf-8")) if paths else {}
+    wins = (summary.get("tft_beats") or {}).get(p.baseline_model)
+    if wins is None or not summary.get("data_end_date"):
+        return False, f"no backtest against {p.baseline_model!r}; run `housing-forecast backtest`"
+    end = pd.Timestamp(summary["data_end_date"])
+    age = (data_end.year - end.year) * 12 + data_end.month - end.month
+    if age > p.max_backtest_age_months:
+        return False, f"backtest is {age} months old (max {p.max_backtest_age_months}); run `housing-forecast backtest`"
+    n = summary["n_origins"]
+    detail = f"beat {p.baseline_model!r} at {wins} of {n} backtest dates (needs {p.min_backtest_win_rate:.0%})"
+    return wins / n >= p.min_backtest_win_rate, detail
+
+
 def model_metric(metrics: pd.DataFrame, model: str, metric: str) -> float:
     row = metrics.loc[metrics["model"] == model, metric]
     if row.empty:
@@ -65,9 +93,31 @@ def model_metric(metrics: pd.DataFrame, model: str, metric: str) -> float:
     return float(row.iloc[0])
 
 
-def _evaluate(raw: pd.DataFrame, config: Config, artifacts: ModelArtifacts) -> tuple[pd.DataFrame, pd.Timestamp]:
-    model, spec, frame = load_model_and_frame(raw, config, artifacts)
-    return evaluate(model, frame, spec.target, config), frame["date"].max()
+def evaluate_bundle(
+    raw: pd.DataFrame, config: Config, artifacts: ModelArtifacts
+) -> tuple[pd.DataFrame, dict[str, str | int]]:
+    """Score a bundle's evaluation model on the newest year, which it never saw in any form."""
+    model, spec, frame = load_eval_model_and_frame(raw, config, artifacts)
+    horizon = config.dataset.max_prediction_length
+    last = int(frame["time_idx"].max())
+    first = last - horizon + 1
+    if first <= spec.training_cutoff + horizon:
+        raise ValueError(
+            f"The newest {horizon} months overlap this model's training or validation data; "
+            "it was evaluated on newer data than is available now."
+        )
+    windows = add_baselines(predict_windows(model, frame, first, last, config), frame, spec.target)
+    metrics = window_metrics(windows, seasonal_scales(frame, spec.target, first), load_calibration(artifacts))
+    dates = frame.drop_duplicates("time_idx").set_index("time_idx")["date"]
+    window = {"first": f"{dates[first]:%Y-%m-%d}", "last": f"{dates[last]:%Y-%m-%d}", "n_forecasts": len(windows)}
+    return metrics, window
+
+
+def _records(metrics: pd.DataFrame | None) -> list[dict] | None:
+    """Metric rows with NaN as null, so the report is valid JSON."""
+    if metrics is None:
+        return None
+    return [{k: (None if pd.isna(v) else v) for k, v in row.items()} for row in metrics.to_dict("records")]
 
 
 def _archive_champion(champion: ModelArtifacts, config: Config) -> Path | None:
@@ -88,13 +138,24 @@ def promote(raw: pd.DataFrame, config: Config, force: bool = False) -> Promotion
     if not candidate.exists():
         raise FileNotFoundError(f"No candidate model at {candidate.checkpoint}. Run `housing-forecast train` first.")
 
-    candidate_metrics, last_date = _evaluate(raw, config, candidate)
-    champion_metrics = _evaluate(raw, config, champion)[0] if champion.exists() else None
+    candidate_metrics, window = evaluate_bundle(raw, config, candidate)
+    champion_metrics, champion_note = None, None
+    if champion.has_eval_model():
+        champion_metrics, _ = evaluate_bundle(raw, config, champion)
+    elif champion.exists():
+        champion_note = ("champion predates evaluation models, so it can't be scored on data it never saw; "
+                         "the candidate only had to beat the baseline")
+        logger.warning("%s", champion_note)
 
     candidate_score = model_metric(candidate_metrics, MODEL_ROW, p.metric)
     baseline_score = model_metric(candidate_metrics, p.baseline_model, p.metric) if p.baseline_model else None
     champion_score = model_metric(champion_metrics, MODEL_ROW, p.metric) if champion_metrics is not None else None
-    decision = decide(candidate_score, baseline_score, champion_score, p.min_improvement, p.metric)
+    decision = decide(
+        candidate_score, baseline_score, champion_score, p.min_improvement, p.metric, p.min_improvement_vs_baseline
+    )
+    backtest_ok, backtest_detail = check_backtest(config, pd.Timestamp(window["last"]))
+    if decision.promote and not backtest_ok:
+        decision = PromotionDecision(False, f"{decision.reason}, but {backtest_detail}")
     if force and not decision.promote:
         decision = PromotionDecision(True, f"forced: {decision.reason}")
     logger.info("Promotion %s: %s", "APPROVED" if decision.promote else "REJECTED", decision.reason)
@@ -102,17 +163,21 @@ def promote(raw: pd.DataFrame, config: Config, force: bool = False) -> Promotion
     card = load_card(candidate.model_card)
     run_id = card.get("mlflow_run_id")
     holdout = {
-        "data_end_date": last_date.strftime("%Y-%m-%d"),
+        "data_end_date": window["last"],
+        "window": window,
         "metric": p.metric,
-        "candidate": candidate_metrics.to_dict("records"),
-        "champion": champion_metrics.to_dict("records") if champion_metrics is not None else None,
+        "margins": {"vs_baseline": p.min_improvement_vs_baseline, "vs_champion": p.min_improvement},
+        "champion_note": champion_note,
+        "candidate": _records(candidate_metrics),
+        "champion": _records(champion_metrics),
+        "backtest": {"passed": backtest_ok, "detail": backtest_detail},
         "decision": {"promote": decision.promote, "reason": decision.reason, "forced": force},
         "candidate_run_id": run_id,
         "champion_run_id": load_card(champion.model_card).get("mlflow_run_id"),
         "evaluated_at": utc_now(),
     }
     report_path = (
-        config.resolve(config.paths.output_dir) / "evaluation" / f"promotion_{last_date.strftime('%Y-%m')}.json"
+        config.resolve(config.paths.output_dir) / "evaluation" / f"promotion_{window['last'][:7]}.json"
     )
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(holdout, indent=2), encoding="utf-8")
@@ -142,7 +207,10 @@ def promote(raw: pd.DataFrame, config: Config, force: bool = False) -> Promotion
         _archive_champion(champion, config)
         for source, target in zip(candidate.files(), champion.files()):
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
+            if source.is_file():
+                shutil.copy2(source, target)
+            else:
+                target.unlink(missing_ok=True)  # never pair a new model with the old one's calibration
         logger.info("Candidate promoted to %s", champion.checkpoint)
 
     return PromotionResult(decision, candidate_metrics, champion_metrics, report_path, registered_version)

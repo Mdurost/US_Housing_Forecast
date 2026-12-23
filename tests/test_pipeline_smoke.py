@@ -28,6 +28,9 @@ def cli_args(raw_panel, tmp_path, monkeypatch):
         "trainer.accelerator": "cpu",
         "trainer.max_epochs": 1,
         "trainer.limit_train_batches": 2,
+        # The synthetic panel has 4 states and ends in 2022.
+        "validation.min_states_latest_month": 4,
+        "validation.max_staleness_months": 1000,
     }
     args = []
     for key, value in overrides.items():
@@ -47,17 +50,26 @@ def test_gated_pipeline_with_mlflow_tracking(cli_args, raw_panel, tmp_path):
     assert main([*first, "run", "--skip-ingest"]) == 0
 
     models = tmp_path / "models"
-    for name in ("tft_housing.ckpt", "feature_spec.json", "model_card.json"):
+    bundle = ("tft_housing.ckpt", "feature_spec.json", "model_card.json",
+              "tft_housing_eval.ckpt", "feature_spec_eval.json", "calibration.json")
+    for name in bundle:
         assert (models / name).is_file()
         assert (models / "candidate" / name).is_file()
     card = json.loads((models / "model_card.json").read_text())
     assert card["registered_version"] == "1"
     assert card["holdout"]["decision"]["promote"] is True
     assert card["data"]["sha256"]
+    windows = card["evaluation"]["windows"]
+    assert windows["training"]["last"] < windows["validation"]["first"] <= windows["validation"]["last"]
+    assert windows["validation"]["last"] < windows["test"]["first"]
+    assert card["refit"]["trained_through"][:7] == windows["test"]["last"]
 
     state = pd.read_csv(next((tmp_path / "outputs" / "forecasts").glob("state_forecast_*.csv")))
     assert len(state) == raw_panel["state"].nunique() * 3
     assert state[["q10", "median_forecast", "q90"]].notna().all().all()
+    assert (state["q10"] <= state["median_forecast"]).all() and (state["median_forecast"] <= state["q90"]).all()
+    assert next((tmp_path / "outputs" / "forecasts").glob("state_history_*.csv"))
+    assert (tmp_path / "outputs" / "accuracy" / "accuracy_summary.json").is_file()
 
     client = _mlflow_client(tmp_path)
     run = client.get_run(card["mlflow_run_id"])

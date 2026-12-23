@@ -1,0 +1,132 @@
+{
+  "status": "passed",
+  "data_end_date": "2026-11-01",
+  "rows": 387951,
+  "errors": 0,
+  "warnings": 0,
+  "validated_at": "2026-12-23T19:18:06Z",
+  "checks": [
+    {
+      "name": "required_columns",
+      "severity": "error",
+      "passed": true,
+      "detail": "all present",
+      "value": []
+    },
+    {
+      "name": "champion_features_present",
+      "severity": "warning",
+      "passed": true,
+      "detail": "all champion model covariates present",
+      "value": []
+    },
+    {
+      "name": "dates_parseable",
+      "severity": "error",
+      "passed": true,
+      "detail": "0 unparseable dates",
+      "value": 0
+    },
+    {
+      "name": "no_future_dates",
+      "severity": "error",
+      "passed": true,
+      "detail": "0 rows dated after 2026-12",
+      "value": 0
+    },
+    {
+      "name": "unique_county_month",
+      "severity": "error",
+      "passed": true,
+      "detail": "0 duplicate county-month rows",
+      "value": 0
+    },
+    {
+      "name": "data_freshness",
+      "severity": "error",
+      "passed": true,
+      "detail": "newest month 2026-11 is 1 months old (max 6)",
+      "value": 1
+    },
+    {
+      "name": "data_freshness_warning",
+      "severity": "warning",
+      "passed": true,
+      "detail": "newest month is 1 months old (warn above 3)",
+      "value": 1
+    },
+    {
+      "name": "states_in_latest_month",
+      "severity": "error",
+      "passed": true,
+      "detail": "51 states (min 51)",
+      "value": 51
+    },
+    {
+      "name": "latest_month_row_count",
+      "severity": "error",
+      "passed": true,
+      "detail": "3,116 rows vs 3,118 previous month (+0.1% drop)",
+      "value": 0.0006
+    },
+    {
+      "name": "critical_columns_populated",
+      "severity": "error",
+      "passed": true,
+      "detail": "all within limit",
+      "value": {
+        "median_listing_price": 0.0,
+        "active_listing_count": 0.0,
+        "median_days_on_market": 0.0003,
+        "new_listing_count": 0.0,
+        "pending_listing_count": 0.0292,
+        "median_listing_price_per_square_foot": 0.0
+      }
+    },
+    {
+      "name": "target_in_range",
+      "severity": "error",
+      "passed": true,
+      "detail": "0.00% of latest-month median_listing_price outside [10,000, 50,000,000] (max 1%)",
+      "value": 0.0
+    },
+    {
+      "name": "target_present",
+      "severity": "error",
+      "passed": true,
+      "detail": "387,951 non-null median_listing_price values",
+      "value": 387951
+    },
+    {
+      "name": "state_price_changes",
+      "severity": "warning",
+      "passed": true,
+      "detail": "no large month-over-month moves",
+      "value": {}
+    },
+    {
+      "name": "missingness_increase",
+      "severity": "warning",
+      "passed": true,
+      "detail": "stable",
+      "value": {}
+    },
+    {
+      "name": "target_cleaning_history",
+      "severity": "warning",
+      "passed": true,
+      "detail": "4.3% of county-month prices removed as implausible or too thin (warn above 10%); 32% carry Realtor.com's quality flag and are down-weighted",
+      "value": {
+        "removed_fraction": 0.0434,
+        "quality_flagged_fraction": 0.3246
+      }
+    },
+    {
+      "name": "new_data_since_champion",
+      "severity": "warning",
+      "passed": true,
+      "detail": "newest month 2026-11; champion trained through 2026-10",
+      "value": "2026-10-01"
+    }
+  ]
+}

@@ -1,7 +1,6 @@
 import json
 
 import httpx
-import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
@@ -14,31 +13,6 @@ DAG = "housing_forecast_monthly"
 RUN_ID = "manual__2026-11-11T15:00:00+00:00"
 
 
-@pytest.fixture
-def outputs(config):
-    forecasts = config.resolve(config.paths.output_dir) / "forecasts"
-    forecasts.mkdir(parents=True)
-    dates = pd.date_range("2026-08-01", periods=2, freq="MS")
-    for tag in ("2026-06", "2026-07"):
-        pd.DataFrame(
-            {"state": ["ca", "ca", "tx", "tx"], "date": list(dates) * 2,
-             "q10": [1.0, 2.0, 3.0, 4.0], "median_forecast": [1.5, 2.5, 3.5, 4.5], "q90": [2.0, 3.0, 4.0, 5.0]}
-        ).to_csv(forecasts / f"state_forecast_{tag}.csv", index=False)
-        pd.DataFrame(
-            {"date": dates, "q10": [2.0, 3.0], "median_forecast": [2.5, 3.5], "q90": [3.0, 4.0]}
-        ).to_csv(forecasts / f"national_forecast_{tag}.csv", index=False)
-    (forecasts / "forecast_metadata_2026-07.json").write_text(
-        json.dumps({"forecast_month": "2026-07", "model": {"registered_version": "3", "mlflow_run_id": "abc"}})
-    )
-    evaluation = config.resolve(config.paths.output_dir) / "evaluation"
-    evaluation.mkdir(parents=True)
-    (evaluation / "promotion_2026-07.json").write_text(json.dumps({"decision": {"promote": True}}))
-    card = config.resolve(config.paths.model_card)
-    card.parent.mkdir(parents=True)
-    card.write_text(json.dumps({"mlflow_run_id": "abc", "registered_version": "3", "config": {"x": 1}}))
-    return config
-
-
 class FakeAirflow:
     """In-memory stand-in for the Airflow 3 REST API."""
 
@@ -46,6 +20,7 @@ class FakeAirflow:
         self.requests: list[httpx.Request] = []
         self.token_calls = 0
         self.expire_next = False
+        self.paused = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -66,6 +41,8 @@ class FakeAirflow:
             body = json.loads(request.content)
             assert body["logical_date"] is None
             return httpx.Response(200, json={**run, "conf": body["conf"]})
+        if path == f"/api/v2/dags/{DAG}":
+            return httpx.Response(200, json={"dag_id": DAG, "is_paused": self.paused})
         if path == f"/api/v2/dags/{DAG}/dagRuns":
             return httpx.Response(200, json={"dag_runs": [run], "total_entries": 1})
         if path == f"/api/v2/dags/{DAG}/dagRuns/{RUN_ID}":
@@ -138,6 +115,13 @@ def test_trigger_and_monitor_pipeline(client, fake_airflow):
     assert detail["state"] == "running"
     assert [t["task_id"] for t in detail["tasks"]] == ["ingest", "train"]
     assert fake_airflow.token_calls == 1
+
+
+def test_trigger_is_refused_while_dag_is_paused(client, fake_airflow):
+    fake_airflow.paused = True
+    response = client.post("/pipeline/runs", json={}, headers={"X-API-Key": API_KEY})
+    assert response.status_code == 409 and "paused" in response.json()["detail"]
+    assert not any(r.method == "POST" and r.url.path.endswith("/dagRuns") for r in fake_airflow.requests)
 
 
 def test_trigger_rejects_invalid_payloads(client):

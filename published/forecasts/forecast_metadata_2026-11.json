@@ -1,0 +1,108 @@
+{
+  "forecast_month": "2026-11",
+  "generated_at": "2026-12-23T19:18:16Z",
+  "model": {},
+  "national_weighting": "listings",
+  "forecaster": {
+    "kind": "statistical",
+    "id": "level_season",
+    "label": "Recent price level + usual seasonal pattern",
+    "backtest": {
+      "first_forecast_date": "2023-11",
+      "last_forecast_date": "2026-10",
+      "n_forecast_dates": 36,
+      "n_range_checks": 36,
+      "beats_seasonal_naive_dates": 36,
+      "mape": {
+        "level_season": 3.0347,
+        "seasonal_naive": 4.0278,
+        "persistence": 4.2693
+      },
+      "national_mape": {
+        "level_season": 1.519,
+        "seasonal_naive": 2.0582,
+        "persistence": 2.3741
+      },
+      "state_coverage": 0.9473,
+      "national_coverage": 0.959,
+      "by_horizon": {
+        "1": {
+          "n": 1836,
+          "mape": 2.0781,
+          "interval_coverage": 0.8987
+        },
+        "2": {
+          "n": 1785,
+          "mape": 2.4517,
+          "interval_coverage": 0.916
+        },
+        "3": {
+          "n": 1734,
+          "mape": 2.7461,
+          "interval_coverage": 0.925
+        },
+        "4": {
+          "n": 1683,
+          "mape": 2.9675,
+          "interval_coverage": 0.9311
+        },
+        "5": {
+          "n": 1632,
+          "mape": 3.1453,
+          "interval_coverage": 0.935
+        },
+        "6": {
+          "n": 1581,
+          "mape": 3.2471,
+          "interval_coverage": 0.9469
+        },
+        "7": {
+          "n": 1530,
+          "mape": 3.307,
+          "interval_coverage": 0.9569
+        },
+        "8": {
+          "n": 1479,
+          "mape": 3.3129,
+          "interval_coverage": 0.9669
+        },
+        "9": {
+          "n": 1428,
+          "mape": 3.33,
+          "interval_coverage": 0.9748
+        },
+        "10": {
+          "n": 1377,
+          "mape": 3.3621,
+          "interval_coverage": 0.9811
+        },
+        "11": {
+          "n": 1326,
+          "mape": 3.4173,
+          "interval_coverage": 0.9849
+        },
+        "12": {
+          "n": 1275,
+          "mape": 3.5724,
+          "interval_coverage": 0.9882
+        }
+      }
+    }
+  },
+  "target": {
+    "aggregation": "listing_weighted",
+    "cleaning": {
+      "min_listings": 5,
+      "min_price": 10000,
+      "max_price": 20000000,
+      "max_ratio_to_trailing_median": 3.0,
+      "quality_flag_weight": 0.25
+    }
+  },
+  "interval": {
+    "nominal_coverage": 0.8,
+    "calibrated": true,
+    "tested_coverage_state": 0.9473,
+    "tested_coverage_national": 0.959
+  }
+}

@@ -72,6 +72,9 @@ class AirflowClient:
         path = f"/api/v2/dags/{quote(self.dag_id, safe='')}/dagRuns"
         return f"{path}/{quote(run_id, safe='')}" if run_id else path
 
+    def dag_is_paused(self) -> bool:
+        return bool(self._request("GET", f"/api/v2/dags/{quote(self.dag_id, safe='')}").get("is_paused"))
+
     def trigger_run(self, conf: dict[str, Any], note: str | None = None) -> dict[str, Any]:
         body: dict[str, Any] = {"logical_date": None, "conf": conf}
         if note:

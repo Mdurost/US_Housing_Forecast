@@ -20,7 +20,7 @@ WORKDIR /app
 # selected index first means the torch pin in requirements.txt is already satisfied.
 COPY requirements.txt ./
 RUN pip install "torch==2.11.0" --index-url "${TORCH_INDEX_URL}" \
- && grep -vE '^(-e |pytest|ruff|ipykernel)' requirements.txt > /tmp/requirements.txt \
+ && grep -vE '^(-e |pytest|ruff|ipykernel|streamlit|plotly)' requirements.txt > /tmp/requirements.txt \
  && pip install -r /tmp/requirements.txt \
  && rm /tmp/requirements.txt
 

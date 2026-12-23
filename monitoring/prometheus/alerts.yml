@@ -1,0 +1,74 @@
+groups:
+  - name: housing-forecast-api
+    rules:
+      - alert: HousingForecastApiDown
+        expr: up{job="housing-forecast-api"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: Housing forecast API is down
+          description: Prometheus has not been able to scrape the API for 2 minutes.
+
+      - alert: HousingForecastApiHighErrorRate
+        expr: |
+          sum(rate(http_requests_total{job="housing-forecast-api", status=~"5.."}[5m]))
+            / sum(rate(http_requests_total{job="housing-forecast-api"}[5m])) > 0.05
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: More than 5% of API requests are failing
+          description: '5xx ratio is {{ $value | humanizePercentage }} over the last 5 minutes.'
+
+      - alert: HousingForecastApiSlow
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket{job="housing-forecast-api", route!="/metrics"}[5m]))
+          ) > 1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: API p95 latency above 1s
+          description: 'p95 latency is {{ $value | humanizeDuration }}.'
+
+      - alert: HousingForecastApiRateLimiting
+        expr: sum(rate(http_requests_rate_limited_total{job="housing-forecast-api"}[5m])) > 1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: Clients are being rate limited
+          description: More than 1 request/s has been rejected with 429 for 15 minutes (abuse or limit too low).
+
+  - name: housing-forecast-pipeline
+    rules:
+      - alert: HousingForecastStale
+        # Monthly schedule: a forecast older than 40 days means a run was missed or failed.
+        expr: (time() - housing_forecast_latest_forecast_generated_timestamp_seconds) > 40 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: Latest forecast is more than 40 days old
+          description: 'Latest forecast was generated {{ $value | humanizeDuration }} ago.'
+
+      - alert: HousingForecastNoChampionModel
+        expr: housing_forecast_champion_model_present == 0
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: No champion model is deployed
+          description: models/tft_housing.ckpt is missing, so no forecasts can be produced.
+
+      - alert: HousingForecastDataValidationFailed
+        expr: housing_forecast_validation_passed == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Latest data validation failed
+          description: See GET /v1/validation/latest for the failed checks. Training was blocked.
+
+      - alert: HousingForecastAccuracyDegraded
+        expr: housing_forecast_accuracy_degraded == 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Realized forecast accuracy breached its thresholds
+          description: 'Recent MAPE or interval coverage is out of bounds. See GET /v1/accuracy.'

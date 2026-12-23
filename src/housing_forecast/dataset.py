@@ -49,6 +49,23 @@ def build_validation_dataset(
     return TimeSeriesDataSet.from_parameters(parameters, df, predict=True, stop_randomization=True)
 
 
+def build_window_dataset(
+    parameters: TimeSeriesDataSet | dict[str, Any], df: pd.DataFrame, first_idx: int, last_idx: int
+) -> TimeSeriesDataSet:
+    """Forecasts whose predicted months fall inside ``[first_idx, last_idx]``, for early stopping.
+
+    Every forecast origin in the window is represented, with up to ``max_prediction_length`` steps
+    (fewer near ``last_idx``), but the first origin appears once per encoder length, so this is not
+    suited to scoring; use :func:`housing_forecast.evaluate.predict_windows` for that. Encoders may
+    reach back before ``first_idx``: that history was observed at the time of the forecast.
+    """
+    data = df[df["time_idx"] <= last_idx]
+    kwargs = {"min_prediction_idx": first_idx, "stop_randomization": True}
+    if isinstance(parameters, TimeSeriesDataSet):
+        return TimeSeriesDataSet.from_dataset(parameters, data, **kwargs)
+    return TimeSeriesDataSet.from_parameters(parameters, data, **kwargs)
+
+
 def train_dataloader(dataset: TimeSeriesDataSet, config: Config) -> DataLoader:
     return dataset.to_dataloader(
         train=True, batch_size=config.dataset.batch_size, num_workers=config.dataset.num_workers

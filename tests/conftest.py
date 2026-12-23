@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -70,3 +71,53 @@ def config(tmp_path: Path):
         "tracking.enabled=false",
     ]
     return load_config(None, overrides)
+
+
+@pytest.fixture
+def outputs(config):
+    forecasts = config.resolve(config.paths.output_dir) / "forecasts"
+    forecasts.mkdir(parents=True)
+    dates = pd.date_range("2026-08-01", periods=2, freq="MS")
+    for tag in ("2026-06", "2026-07"):
+        pd.DataFrame(
+            {"state": ["ca", "ca", "tx", "tx"], "date": list(dates) * 2,
+             "q10": [1.0, 2.0, 3.0, 4.0], "median_forecast": [1.5, 2.5, 3.5, 4.5], "q90": [2.0, 3.0, 4.0, 5.0]}
+        ).to_csv(forecasts / f"state_forecast_{tag}.csv", index=False)
+        pd.DataFrame(
+            {"date": dates, "q10": [2.0, 3.0], "median_forecast": [2.5, 3.5], "q90": [3.0, 4.0]}
+        ).to_csv(forecasts / f"national_forecast_{tag}.csv", index=False)
+    # Only the newest forecast has saved history (older ones predate it).
+    months = pd.date_range("2024-08-01", "2026-07-01", freq="MS")
+    pd.DataFrame({
+        "state": ["ca"] * len(months) + ["tx"] * len(months),
+        "date": list(months) * 2,
+        "median_listing_price": [1.0 + 0.01 * i for i in range(len(months))]
+        + [3.0 + 0.01 * i for i in range(len(months))],
+    }).to_csv(forecasts / "state_history_2026-07.csv", index=False)
+    (forecasts / "forecast_metadata_2026-07.json").write_text(json.dumps({
+        "forecast_month": "2026-07", "generated_at": "2026-08-15T06:00:00Z",
+        "model": {"registered_version": "3", "mlflow_run_id": "abc"},
+    }))
+    evaluation = config.resolve(config.paths.output_dir) / "evaluation"
+    evaluation.mkdir(parents=True)
+    (evaluation / "promotion_2026-07.json").write_text(json.dumps({"decision": {"promote": True}}))
+    validation = config.resolve(config.paths.output_dir) / "validation"
+    validation.mkdir(parents=True)
+    checks = [{"name": "unique_county_month", "severity": "error", "passed": False, "detail": "2 duplicates"},
+              {"name": "missingness_increase", "severity": "warning", "passed": False, "detail": "rose"}]
+    (validation / "validation_2026-07.json").write_text(json.dumps(
+        {"status": "failed", "data_end_date": "2026-07-01", "errors": 1, "warnings": 1, "checks": checks}
+    ))
+    accuracy = config.resolve(config.paths.output_dir) / "accuracy"
+    accuracy.mkdir(parents=True)
+    metrics = {"n": 4, "mape": 2.1, "bias_pct": 0.5, "interval_coverage": 0.75}
+    (accuracy / "accuracy_summary.json").write_text(json.dumps({
+        "status": "ok", "actuals_through": "2026-07-01", "overall": metrics, "recent": metrics,
+        "by_forecast_month": {"2026-06": metrics}, "by_horizon": {"1": metrics}, "alerts": [],
+    }))
+    pd.DataFrame({"forecast_month": ["2026-06"], "state": ["ca"], "date": ["2026-07-01"], "horizon": [1],
+                  "actual": [1.4], "median_forecast": [1.5]}).to_csv(accuracy / "forecast_accuracy.csv", index=False)
+    card = config.resolve(config.paths.model_card)
+    card.parent.mkdir(parents=True)
+    card.write_text(json.dumps({"mlflow_run_id": "abc", "registered_version": "3", "config": {"x": 1}}))
+    return config

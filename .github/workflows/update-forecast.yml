@@ -1,0 +1,79 @@
+name: Monthly forecast update
+
+# Downloads the newest data, validates it, and commits the new forecast to published/, which the
+# hosted dashboard reads. A failed run publishes nothing; GitHub emails the repository owner and the
+# dashboard keeps showing the last good forecast.
+on:
+  schedule:
+    # Realtor.com usually publishes the previous month within the first ten days. The later runs only
+    # do something when an earlier one failed or the data was late.
+    - cron: "0 14 10,15,20 * *"
+  workflow_dispatch:
+  # Dry run (nothing is committed) when a pull request changes how forecasts are published.
+  pull_request:
+    paths:
+      - .github/workflows/update-forecast.yml
+      - requirements-publish.txt
+      - configs/default.yaml
+      - src/housing_forecast/**
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-forecast-${{ github.ref }}
+
+env:
+  CLI: python -m housing_forecast --set paths.output_dir=published --set tracking.enabled=false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-publish.txt
+      - run: pip install -r requirements-publish.txt && pip install --no-deps -e .
+
+      - name: Download and validate data
+        run: $CLI ingest --no-snapshot
+
+      - name: Forecast
+        run: |
+          $CLI predict
+          $CLI accuracy --no-fail
+
+      - name: Publish when there is a new month
+        if: github.event_name != 'pull_request'
+        run: |
+          git add published
+          if git diff --cached --quiet --diff-filter=A -- 'published/forecasts/state_forecast_*.csv' \
+              && [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            echo "No new month of data; keeping the current forecast."
+            git reset --quiet --hard
+            exit 0
+          fi
+          if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
+          month=$(ls published/forecasts/state_forecast_*.csv | tail -1 | grep -oE '[0-9]{4}-[0-9]{2}')
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Publish forecast for data through $month"
+          git push
+
+      # The steps below fail on purpose, after publishing, so that GitHub sends a failure email.
+      - name: Alert if this month's data still isn't out
+        if: github.event_name == 'schedule'
+        run: |
+          expected=$(date -u -d "$(date -u +%Y-%m-01) -1 month" +%Y-%m)
+          if [ "$(date -u +%d)" -ge 20 ] && [ ! -f "published/forecasts/state_forecast_$expected.csv" ]; then
+            echo "::error::No forecast for data through $expected yet. Realtor.com may be late; re-run this workflow later."
+            exit 1
+          fi
+
+      - name: Alert if past forecasts turned out inaccurate
+        if: github.event_name != 'pull_request'
+        run: $CLI accuracy
