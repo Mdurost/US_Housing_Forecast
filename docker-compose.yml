@@ -118,7 +118,7 @@ services:
     ports:
       - "8501:8501"
     read_only: true
-    tmpfs: [/tmp, /home/app]
+    tmpfs: [/tmp, "/home/app:mode=1777"]
     security_opt: ["no-new-privileges:true"]
     deploy:
       resources:
