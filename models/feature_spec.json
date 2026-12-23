@@ -1,7 +1,7 @@
 {
   "target": "median_listing_price",
   "start_date": "2018-01-01",
-  "training_cutoff": 90,
+  "training_cutoff": 93,
   "dropped_correlated_columns": [
     "active_listing_count",
     "births",
@@ -42,33 +42,33 @@
     "net_migration"
   ],
   "impute_medians": {
-    "median_days_on_market": 68.79797979797979,
-    "price_increased_count": 4.515625,
-    "price_increased_share": 0.003974,
-    "price_reduced_count": 56.97222222222222,
-    "price_reduced_share": 0.1048,
-    "pending_listing_count": 114.07869142351902,
-    "median_listing_price_per_square_foot": 156.52941176470588,
-    "median_square_feet": 1876.4285714285713,
-    "average_listing_price": 410958.90566037735,
-    "pending_ratio": 0.4638437739463601,
+    "median_days_on_market": 68.9153824986241,
+    "price_increased_count": 4.442694663167105,
+    "price_increased_share": 0.0039,
+    "price_reduced_count": 58.78199909543193,
+    "price_reduced_share": 0.10634988799283154,
+    "pending_listing_count": 114.58064516129032,
+    "median_listing_price_per_square_foot": 157.8141407736208,
+    "median_square_feet": 1874.1325000000002,
+    "average_listing_price": 414313.97349397594,
+    "pending_ratio": 0.46045625,
     "hh_rank": 833.1875,
-    "hotness_rank": 817.8,
-    "supply_score": 50.243532417757905,
-    "demand_score": 47.163778877887786,
-    "page_view_count_per_property_vs_us": 1.0635715242025834,
-    "median_listing_price_vs_us": 0.8969205794018739,
-    "U_S_30_year_FRM": 4.57,
+    "hotness_rank": 817.6952380952381,
+    "supply_score": 50.234913793103445,
+    "demand_score": 47.22676508722301,
+    "page_view_count_per_property_vs_us": 1.0659050410897917,
+    "median_listing_price_vs_us": 0.8992157712844233,
+    "U_S_30_year_FRM": 4.60675,
     "unemployment_rate": 3.9,
-    "cpi": 276.55,
-    "building_permits": 1482.0,
-    "deaths": 767.375,
-    "domestic_migration": 18.652173913043477,
-    "domestic_migration_rate": 1.1622893595791668,
-    "international_migration": 145.5064935064935,
-    "international_migration_rate": 1.2333405462954545,
-    "natural_increase": 52.266666666666666,
-    "net_migration": 188.765625
+    "cpi": 279.882,
+    "building_permits": 1474.5,
+    "deaths": 772.09375,
+    "domestic_migration": 18.673076923076923,
+    "domestic_migration_rate": 1.183379989141395,
+    "international_migration": 148.07619047619048,
+    "international_migration_rate": 1.237413348386614,
+    "natural_increase": 51.94166666666667,
+    "net_migration": 190.675
   },
   "missing_indicator_columns": [
     "deaths_was_missing",
@@ -126,5 +126,5 @@
   "time_varying_known_reals": [
     "time_idx"
   ],
-  "last_observed_date": "2026-07-01"
+  "last_observed_date": "2026-10-01"
 }

@@ -13,6 +13,7 @@ from housing_forecast.features import (
     holiday_month_flags,
     prepare_county_frame,
     select_correlated_columns,
+    state_panel,
     target_cleaning_mask,
     transform_features,
 )
@@ -84,9 +85,17 @@ def test_target_cleaning_rules(raw_panel, config):
     assert mask[spike] and mask[thin] and mask[absurd]
     assert mask.sum() == 3
 
-    cleaned = clean_target(county.assign(quality_flag=np.where(county.index == spike, 1, 0)), target, rules)
+    # Older models recorded a quality-flag weight; their target must stay reproducible.
+    flagged = county.assign(quality_flag=np.where(county.index == spike, 1, 0))
+    cleaned = clean_target(flagged, target, {**rules, "quality_flag_weight": 0.25})
     assert np.isnan(cleaned.loc[spike, target])
     assert cleaned.loc[spike, "_target_weight"] == pytest.approx(county.loc[spike, "_listings"] * 0.25)
+
+
+def test_quality_flags_do_not_move_state_price(raw_panel, config):
+    flagged = raw_panel.copy()
+    flagged.loc[(flagged["county_fips"] == "01001") & (flagged["date"] >= "2021-01-01"), "quality_flag"] = 1
+    pdt.assert_frame_equal(state_panel(flagged, config), state_panel(raw_panel, config))
 
 
 def test_cleaned_counties_do_not_move_state_target(raw_panel, config):

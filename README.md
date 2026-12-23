@@ -1,7 +1,12 @@
 # US Housing Forecast
 ![CI](https://github.com/Mdurost/US_Housing_Forecast/actions/workflows/ci.yml/badge.svg)
-![Status](https://img.shields.io/badge/Status-In%20Progress-yellow)
 ![License](https://img.shields.io/badge/License-MIT-green)
+
+## 🏠 [Open the live dashboard →](https://ushousingforecast-rvkmkjaxaztft9odrqgu4i.streamlit.app/)
+
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://ushousingforecast-rvkmkjaxaztft9odrqgu4i.streamlit.app/)
+
+**See where home listing prices are expected to go over the next 12 months, for the US and every state.** Free, no sign-up, updated monthly. Look up your state, compare up to 8 states side by side, and check how accurate past forecasts have been.
 
 ## Motivation
 The COVID-19 pandemic introduced significant changes to the U.S. housing market, including shifts in demand, migration patterns, and economic conditions. These changes drove rapid price growth which caused many individuals to feel home ownership is out of reach. 
@@ -22,58 +27,71 @@ This project forecasts the median listing price 12 months ahead for every U.S. s
 ## Project structure
 ```text
 US_Housing_Forecast/
-├── README.md
-├── pyproject.toml                    # Package metadata, dependencies, `housing-forecast` CLI entry point
-├── requirements.txt                  # Pinned, tested versions (installs this package in editable mode)
-├── Dockerfile, .dockerignore         # Container image for the pipeline + API (CPU default, GPU via build arg)
-├── docker-compose.yml, .env.example  # Airflow + Postgres + FastAPI + Streamlit (+ optional monitoring profile)
-├── airflow/                          # Airflow image, startup script, and the monthly DAG
-├── dashboard/                        # Streamlit dashboard (app.py, views/, API client, charts, Dockerfile)
-├── monitoring/                       # Prometheus config + alert rules, Alertmanager, Grafana dashboard
-├── .streamlit/config.toml            # Dashboard theme and server settings
-├── .github/workflows/ci.yml          # CI: lint, tests, Docker images, Airflow DAG
-├── .github/workflows/update-forecast.yml  # Monthly job: download, validate, forecast, commit to published/
-├── published/                        # Forecast files the public dashboard reads (written by the monthly job)
-├── requirements-publish.txt          # The monthly job's few dependencies (no PyTorch)
-├── LICENSE
-├── configs/default.yaml              # All paths, data sources, and hyperparameters
-├── src/housing_forecast/             # Production pipeline (importable package + CLI)
+├── dashboard/                        # Streamlit app (the live dashboard)
+│   ├── app.py                        # Entry point: page setup, sidebar, navigation
+│   ├── views/                        # Pages: overview.py, states.py, quality.py, about.py
+│   ├── charts.py, common.py          # Plotly figures; cached data access and formatting
+│   ├── file_client.py                # Reads published/ (used by the live site)
+│   ├── api_client.py                 # Reads the FastAPI service instead (self-hosting)
+│   └── requirements.txt, Dockerfile  # Dashboard-only dependencies and image
+├── published/                        # Files the live dashboard reads, committed by the monthly job
+│   ├── forecasts/                    # State and national forecasts, price history, metadata
+│   ├── accuracy/                     # Past forecasts scored against actual prices
+│   └── validation/                   # Data validation reports
+├── src/housing_forecast/             # Forecast pipeline (importable package + CLI)
+│   ├── cli.py, __main__.py           # `housing-forecast <command>` / `python -m housing_forecast`
 │   ├── config.py                     # Typed YAML config with --set overrides
-│   ├── ingest.py                     # Download sources with retries; dated raw snapshots
-│   ├── clean.py                      # Clean + merge sources into the county x month panel
-│   ├── features.py                   # Fit/transform feature engineering (FeatureSpec)
-│   ├── dataset.py                    # TimeSeriesDataSet / dataloaders
-│   ├── modeling.py                   # TFT, trainer, callbacks, checkpoint loading
-│   ├── train.py | evaluate.py | predict.py | tune.py
+│   ├── ingest.py, clean.py           # Download sources; merge them into the county x month panel
+│   ├── validation.py                 # Data checks run before data is saved or used
+│   ├── features.py, dataset.py       # Feature engineering (FeatureSpec); TimeSeriesDataSet / dataloaders
 │   ├── seasonal.py, statistical.py   # Published statistical forecast and its replay over past dates
-│   ├── backtest.py, calibration.py   # Rolling-origin TFT backtest; conformal interval calibration
-│   ├── validation.py, accuracy.py    # Data checks; scoring of past forecasts against actuals
-│   ├── api/                          # FastAPI service
-│   ├── artifacts.py                  # Load model + matching feature spec
-│   └── cli.py                        # `housing-forecast <command>`
+│   ├── modeling.py, train.py, tune.py  # TFT model and trainer; candidate training; Optuna search
+│   ├── evaluate.py, backtest.py      # Hold-out metrics vs baselines; rolling-origin TFT backtest
+│   ├── calibration.py                # Conformal calibration of the TFT's forecast ranges
+│   ├── promote.py                    # Candidate vs champion promotion gate
+│   ├── predict.py, tables.py         # 12-month forecasts; shared forecast tables
+│   ├── accuracy.py                   # Scores past forecasts against actuals
+│   ├── artifacts.py, provenance.py   # Model loading; model file layout and model cards
+│   ├── tracking.py                   # MLflow wrapper
+│   └── api/                          # FastAPI service (routes, security, observability, Airflow client)
 ├── tests/                            # pytest suite (unit, API, dashboard, end-to-end smoke tests)
+├── configs/default.yaml              # All paths, data sources, and hyperparameters
+├── models/
+│   ├── tft_housing.ckpt              # Champion TFT
+│   ├── feature_spec.json             # Feature state fitted at training time
+│   └── model_card.json               # Provenance: data hash, git commit, metrics, MLflow run id
+├── data/studies/tft_optuna.db        # Optuna study (SQLite) from hyperparameter tuning
+├── airflow/                          # Self-hosting: Airflow image, startup script, monthly DAG (dags/)
+├── monitoring/                       # Self-hosting: Prometheus, Alertmanager, Grafana
+├── .github/workflows/
+│   ├── ci.yml                        # Lint, tests, Docker images, monitoring config, Airflow DAG
+│   └── update-forecast.yml           # Monthly job: download, validate, forecast, commit to published/
+├── .streamlit/config.toml            # Dashboard theme and server settings
 ├── data_sourcing_and_cleaning.ipynb  # Exploratory version of the ingest/clean steps
 ├── TFT.ipynb                         # EDA, interpretation, and plots
-├── data/
-│   ├── raw/<YYYY-MM-DD>/                        # Raw source snapshots written by `ingest`
-│   ├── processed/processed_data_pre_model.csv   # Model input written by `ingest`
-│   └── studies/
-│       ├── tft_optuna.db                        # Optuna study (SQLite) from hyperparameter tuning
-│       └── optuna_trials/                       # Per-trial checkpoints written during tuning
-├── models/
-│   ├── tft_housing.ckpt              # Champion (production) model used by `predict`
-│   ├── feature_spec.json             # Feature state fitted at training time
-│   ├── model_card.json               # Provenance: data hash, git commit, metrics, MLflow run id
-│   ├── candidate/                    # Latest trained model awaiting `promote` (git-ignored)
-│   └── archive/<timestamp>/          # Previous champions, for rollback (git-ignored)
-├── outputs/                          # Forecasts, evaluation, validation and accuracy reports (git-ignored)
-├── mlflow.db, mlruns/                # MLflow tracking store and run artifacts (git-ignored)
-├── checkpoints/                      # ModelCheckpoint output (best-tft-{epoch}-{val_loss}.ckpt)
+├── pyproject.toml                    # Package metadata, dependencies, CLI entry point
+├── requirements.txt                  # Pinned, tested versions (installs this package in editable mode)
+├── requirements-publish.txt          # The monthly job's few dependencies (no PyTorch)
+├── Dockerfile, .dockerignore         # Image for the pipeline + API (CPU default, GPU via build arg)
+├── docker-compose.yml, .env.example  # Self-hosted stack and its settings template
+└── LICENSE
+```
+
+Created locally when you run the pipeline or notebooks, and git-ignored:
+```text
+├── data/raw/<YYYY-MM-DD>/            # Raw source snapshots written by `ingest`
+├── data/processed/                   # Model input written by `ingest`
+├── data/studies/optuna_trials/       # Per-trial checkpoints written during tuning
+├── models/candidate/                 # Latest trained model awaiting `promote`
+├── models/archive/<timestamp>/       # Previous champions, for rollback
+├── outputs/                          # Forecasts, evaluation, backtest, validation and accuracy reports
+├── mlflow.db, mlruns/                # MLflow tracking store and run artifacts
+├── checkpoints/                      # Best epoch from each training run
 └── lightning_logs/                   # TensorBoard logs
 ```
 
 ## Results
-Average error (MAPE) for state prices 1–12 months ahead, on test years the TFT never saw. Each row covers 3,978 forecasts:
+Average error (MAPE) for state prices 1–12 months ahead, on test years the TFT never saw. Each row covers 3,978 forecasts. These were measured when state prices still down-weighted counties Realtor.com flags as low quality; that rule made state prices jump and has since been removed, so the errors below are not comparable with the current ones under the table:
 
 | Data through | **Level + season (published)** | Same month last year | No change | TFT |
 |---|---|---|---|---|
@@ -82,7 +100,7 @@ Average error (MAPE) for state prices 1–12 months ahead, on test years the TFT
 | 2026-04 | **2.6%** | 3.5% | 4.1% | 5.9% |
 | 2026-01 | **2.7%** | 3.6% | 4.4% | 6.0% |
 
-- **Published method:** replayed monthly from 2023-11 to 2026-10 it averages 3.0% error, against 4.0% for "same month last year", and is better at all 36 dates. Its range held 95% of actual state prices (target: at least 80%), so it is on the cautious side. Errors were two to three times larger in the 2021–2022 boom.
+- **Published method:** replayed monthly from 2023-11 to 2026-10 it averages 2.2% error, against 2.8% for "same month last year", and is better at all 36 dates. Its range held 95% of actual state prices (target: at least 80%), so it is on the cautious side. Errors were about three times larger in the 2021–2022 boom.
 - **TFT:** `pytorch-forecasting`, trained at the state level with a 36-month encoder and 12-month forecast horizon. Metrics are computed in dollars after the `log1p` target transform is reversed. It currently loses to every baseline, so it is not published.
 - **Interpretability:** Encoder/decoder variable importance and temporal attention are plotted via `interpret_output` / `plot_interpretation`, plus prediction-vs-actual charts by variable.
 - **Forecasts produced:**
@@ -93,6 +111,9 @@ Average error (MAPE) for state prices 1–12 months ahead, on test years the TFT
 - Python, PyTorch, Lightning, pytorch-forecasting, pytorch-optimizer (Ranger)
 - Optuna (TPE sampler + Hyperband pruner) for hyperparameter tuning
 - Pandas, NumPy, statsmodels, `holidays`
+- Streamlit and Plotly for the dashboard, hosted on Streamlit Community Cloud
+- FastAPI, Airflow, Docker, Prometheus and Grafana for optional self-hosting
+- GitHub Actions for CI and the monthly forecast update
 - Matplotlib, Seaborn, TensorBoard
 - MLflow for experiment tracking and the model registry
 
@@ -236,12 +257,12 @@ pytest -m "not slow" # skip the smoke tests
 6. **airflow-dag:** builds the Airflow image and checks that the DAG imports and has the expected task graph (ingest → validate → train → promote → predict, plus accuracy).
 
 ### Live dashboard: monthly job (GitHub Actions) + hosting (Streamlit Community Cloud)
-This is how the public site runs. There is no server to maintain.
+This is how the [public site](https://ushousingforecast-rvkmkjaxaztft9odrqgu4i.streamlit.app/) runs. There is no server to maintain.
 
 1. [`update-forecast.yml`](.github/workflows/update-forecast.yml) runs on the 10th of each month, with backup runs on the 15th and 20th. It downloads and validates the data, builds the forecast, and commits it to `published/` when there is a new month. It takes a few minutes and needs no secrets.
 2. Streamlit Community Cloud hosts `dashboard/app.py` from `main`, reads `published/`, and refreshes when the job commits.
 
-**First-time setup:** merge to `main`, sign in at [share.streamlit.io](https://share.streamlit.io) with GitHub, and create an app with repository `Mdurost/US_Housing_Forecast`, branch `main`, file `dashboard/app.py`, and Python 3.13 under *Advanced settings*.
+**First-time setup (already done for the live site):** merge to `main`, sign in at [share.streamlit.io](https://share.streamlit.io) with GitHub, and create an app with repository `Mdurost/US_Housing_Forecast`, branch `main`, file `dashboard/app.py`, and Python 3.13 under *Advanced settings*.
 
 **When something goes wrong:** a failed run publishes nothing, so the site keeps the last good forecast. Once an update is overdue (after the 20th), the dashboard tells visitors. The job also fails on purpose when the month's data still isn't out by the 20th, or when published forecasts turn out worse than the `accuracy:` thresholds. GitHub emails about failed runs if *Settings → Notifications → Actions* is on for your account.
 
@@ -342,8 +363,8 @@ Alert rules ([`monitoring/prometheus/alerts.yml`](monitoring/prometheus/alerts.y
 | `HousingForecastAccuracyDegraded` | realized accuracy breached its thresholds |
 
 ### Dashboard
-A public, read-only [Streamlit](https://streamlit.io) app for first-time home buyers. It reads the files in `published/`, or the API when `HOUSING_FORECAST_API_URL` is set, so it needs no PyTorch and no secrets. Pages:
-- **Overview:** typical US listing price today vs. in 12 months, an 80% likely range, a plain-language summary, a history-plus-forecast chart, a US map of expected changes by state, and the biggest expected increases and decreases.
+A public, read-only [Streamlit](https://streamlit.io) app for first-time home buyers, live at **<https://ushousingforecast-rvkmkjaxaztft9odrqgu4i.streamlit.app/>**. It reads the files in `published/`, or the API when `HOUSING_FORECAST_API_URL` is set, so it needs no PyTorch and no secrets. Pages:
+- **Overview:** typical US listing price today vs. in 12 months, an 80% likely range, a plain-language summary, a history-plus-forecast chart, a single-state lookup, a US map of expected changes by state, and the biggest expected increases and decreases.
 - **Compare states:** choose up to 8 states to compare on one chart; per-state charts with ranges; a table of all states; CSV download.
 - **Model & data quality:** model version and holdout accuracy, how accurate past forecasts have been (average error by months ahead, range coverage, bias), and the latest data checks.
 - **About:** method, how to read the range, limitations and disclaimer.

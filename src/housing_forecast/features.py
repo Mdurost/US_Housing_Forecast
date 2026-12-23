@@ -88,7 +88,7 @@ def prepare_county_frame(
 
     Adds helper columns ``_listings`` (active listings) and ``_target_weight`` used by
     :func:`aggregate_to_state`. With ``cleaning`` set, implausible target values become NaN
-    (the county still contributes its covariates) and quality-flagged rows are down-weighted.
+    (the county still contributes its covariates).
     """
     feats = config.features
     target = feats.target
@@ -149,7 +149,10 @@ def target_cleaning_mask(df: pd.DataFrame, target: str, rules: dict[str, float])
 
 
 def clean_target(df: pd.DataFrame, target: str, rules: dict[str, float]) -> pd.DataFrame:
-    """Treat implausible county target values as missing and down-weight quality-flagged rows."""
+    """Treat implausible county target values as missing.
+
+    ``quality_flag_weight`` only reproduces targets of older models and forecasts that recorded it.
+    """
     df = df.copy()
     df.loc[target_cleaning_mask(df, target, rules), target] = np.nan
     flag_weight = rules.get("quality_flag_weight")
@@ -181,9 +184,9 @@ def select_correlated_columns(df: pd.DataFrame, threshold: float, target: str) -
 def aggregate_to_state(df: pd.DataFrame, target: str | None = None, aggregation: str = "mean") -> pd.DataFrame:
     """County -> state x month. Covariates are averaged; the target follows ``aggregation``.
 
-    ``listing_weighted`` weights each county's median by its active listings (times the
-    quality weight), approximating the state-wide median listing price. State-months whose
-    counties were all cleaned out have no target and are dropped.
+    ``listing_weighted`` weights each county's median by its active listings, approximating the
+    state-wide median listing price. State-months whose counties were all cleaned out have no
+    target and are dropped.
     """
     helpers = [c for c in (LISTINGS, TARGET_WEIGHT, COUNTY_ID) if c in df.columns]
     agg = {

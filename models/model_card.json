@@ -1,20 +1,20 @@
 {
-  "created_at": "2026-11-11T15:11:04Z",
-  "mlflow_run_id": "b4c0d131d7af43c5b075a52968849436",
+  "created_at": "2026-12-06T12:36:46Z",
+  "mlflow_run_id": "d09ceecf54c640e18fe60f8868462c28",
   "git": {
-    "commit": "be4ad6af207d7aedf8841a22d79248f9bd9f0bda",
+    "commit": "f974625517119af5b813dadade9beed4c0bba2a3",
     "dirty": true
   },
   "data": {
-    "rows": 375611,
+    "rows": 384835,
     "start_date": "2016-07-01",
-    "end_date": "2026-07-01",
+    "end_date": "2026-10-01",
     "n_states": 51,
     "path": "C:/Users/mduro/Desktop/Coding Projects/Housing Forecast/US_Housing_Forecast/data/processed/processed_data_pre_model.csv",
-    "sha256": "40488486aa238d253e06e8bbcd7c48553c641f675959950a11555e9098d18607"
+    "sha256": "e20924583a961a752d8a07e29adc4e2fe4089dc303857e6fb88e5f5fad569f06"
   },
-  "best_val_loss": 6079.6826171875,
-  "epochs_trained": 60,
+  "best_val_loss": 6550.4306640625,
+  "epochs_trained": 47,
   "n_parameters": 839826,
   "config": {
     "seed": 1,
@@ -152,63 +152,63 @@
     "project_root": "C:/Users/mduro/Desktop/Coding Projects/Housing Forecast/US_Housing_Forecast"
   },
   "holdout": {
-    "data_end_date": "2026-07-01",
+    "data_end_date": "2026-10-01",
     "metric": "MASE",
     "candidate": [
       {
         "model": "TFT",
-        "MASE": 0.35741984844207764,
-        "MAE": 10703.1162109375,
-        "RMSE": 16438.578125,
-        "MAPE": 2.5202732533216476
+        "MASE": 0.3979049026966095,
+        "MAE": 11506.169921875,
+        "RMSE": 17105.201171875,
+        "MAPE": 2.75487769395113
       },
       {
         "model": "Persistence",
-        "MASE": 0.5193676948547363,
-        "MAE": 14663.552734375,
-        "RMSE": 20671.626953125,
-        "MAPE": 3.5739734768867493
+        "MASE": 0.40980416536331177,
+        "MAE": 11705.5224609375,
+        "RMSE": 18248.60546875,
+        "MAPE": 2.7882931753993034
       },
       {
         "model": "Seasonal naive (12-month)",
-        "MASE": 0.4306388795375824,
-        "MAE": 12585.0048828125,
-        "RMSE": 18742.033203125,
-        "MAPE": 3.0185051262378693
+        "MASE": 0.4278002083301544,
+        "MAE": 12389.45703125,
+        "RMSE": 18526.84375,
+        "MAPE": 3.004101477563381
       }
     ],
     "champion": [
       {
         "model": "TFT",
-        "MASE": 0.3615451753139496,
-        "MAE": 10941.5458984375,
-        "RMSE": 16864.353515625,
-        "MAPE": 2.5561675429344177
+        "MASE": 0.3990044593811035,
+        "MAE": 11559.4033203125,
+        "RMSE": 17183.33984375,
+        "MAPE": 2.763703651726246
       },
       {
         "model": "Persistence",
-        "MASE": 0.5193676948547363,
-        "MAE": 14663.552734375,
-        "RMSE": 20671.626953125,
-        "MAPE": 3.5739734768867493
+        "MASE": 0.40980416536331177,
+        "MAE": 11705.5224609375,
+        "RMSE": 18248.60546875,
+        "MAPE": 2.7882931753993034
       },
       {
         "model": "Seasonal naive (12-month)",
-        "MASE": 0.4306388795375824,
-        "MAE": 12585.0048828125,
-        "RMSE": 18742.033203125,
-        "MAPE": 3.0185051262378693
+        "MASE": 0.4278002083301544,
+        "MAE": 12389.45703125,
+        "RMSE": 18526.84375,
+        "MAPE": 3.004101477563381
       }
     ],
     "decision": {
       "promote": true,
-      "reason": "candidate MASE 0.3574 beats champion 0.3615",
+      "reason": "candidate MASE 0.3979 beats champion 0.3990",
       "forced": false
     },
-    "candidate_run_id": "b4c0d131d7af43c5b075a52968849436",
-    "champion_run_id": null,
-    "evaluated_at": "2026-11-11T15:11:10Z"
+    "candidate_run_id": "d09ceecf54c640e18fe60f8868462c28",
+    "champion_run_id": "479ba6ca9e0c4d529f9f8162c2f98e96",
+    "evaluated_at": "2026-12-06T12:36:50Z"
   },
-  "promoted_at": "2026-11-11T15:11:10Z",
-  "registered_version": "1"
+  "promoted_at": "2026-12-06T12:36:50Z",
+  "registered_version": "3"
 }
