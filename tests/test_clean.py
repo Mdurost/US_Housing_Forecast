@@ -3,6 +3,7 @@ import pandas as pd
 import pytest
 
 from housing_forecast.clean import (
+    add_official_prices,
     clean_census_population_long,
     clean_economic_indicators,
     clean_mortgage_rates,
@@ -80,6 +81,23 @@ def test_census_wide_to_long_keeps_counties_only():
 def test_census_year_only_uses_published_estimates():
     dates = pd.Series(pd.to_datetime(["2026-05-01", "2026-06-01", "2026-12-01"]))
     assert published_census_year(dates, release_month=6).tolist() == [2024, 2025, 2025]
+
+
+def test_official_prices_are_matched_by_month_and_state(config, weighted_config):
+    panel = pd.DataFrame({"date": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-02-01"]), "state": ["al", "al", "ak"]})
+    footer = "quality_flag = 1: year-over-year figures may be affected"
+    sources = {
+        "realtor_state": pd.DataFrame({"month_date_yyyymm": [202402, 202401, footer], "state_id": ["AL", "AL", None],
+                                       "median_listing_price": [210.0, 200.0, None]}),
+        "realtor_country": pd.DataFrame({"month_date_yyyymm": ["202402", "202401"], "median_listing_price": [400, 390]}),
+    }
+    out = add_official_prices(panel, sources, config)
+    assert out["official_state_price"].tolist()[:2] == [200, 210] and np.isnan(out["official_state_price"].iloc[2])
+    assert out["official_us_price"].tolist() == [390, 400, 400]
+
+    with pytest.raises(ValueError, match="realtor_state"):
+        add_official_prices(panel, {}, config)
+    assert add_official_prices(panel, {}, weighted_config).equals(panel)  # old snapshots
 
 
 def test_standardize_panel_nulls_negatives_and_rejects_duplicates():

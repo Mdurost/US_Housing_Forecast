@@ -3,11 +3,10 @@ import streamlit as st
 st.title("About these forecasts")
 st.markdown(
     """
-**What is forecast?** The typical *listing* (asking) price for each US state and DC, 12 months ahead, from
-[Realtor.com](https://www.realtor.com/research/data/) county data. Each state's price combines its counties' median
-listing prices weighted by how many homes are listed, so large markets count more than small ones. Implausible county
-values (prices more than 3x higher or lower than the county's past year, or medians of fewer than 5 listings) are left
-out. The US figure weights each state by its number of active listings.
+**What is forecast?** The median *listing* (asking) price for the US, each state and DC, 12 months ahead. Prices are
+the medians [Realtor.com](https://www.realtor.com/research/data/) publishes: half of the homes listed cost more, half
+cost less. The US figure is Realtor.com's own national median and is forecast from its own history, so it is not an
+average of the states.
 
 **How?** The forecast starts from each state's recent price level and applies the seasonal pattern prices usually
 follow, such as higher asking prices in early summer than in winter. It does not assume that recent growth will
@@ -23,7 +22,7 @@ are also scored once the real prices arrive. See *Model & data quality*.
 least about 80% of actual prices should fall inside. It is an estimate of uncertainty, not a guarantee.
 
 **Limitations.** This is a picture of what usually happens, so it cannot foresee turning points such as a sudden change
-in mortgage rates or a recession. Its errors were about three times larger during
+in mortgage rates or a recession. Its errors were about 3.5 times larger during
 the 2021-2022 price boom. Listing
 prices differ from sale prices, and state figures hide large local differences. Use these forecasts as one input among
 many. **This is not financial advice.**

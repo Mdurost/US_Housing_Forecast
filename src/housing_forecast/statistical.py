@@ -19,7 +19,7 @@ import pandas as pd
 
 from housing_forecast.calibration import conformal_quantile
 from housing_forecast.config import Config
-from housing_forecast.features import LISTING_WEIGHT, state_panel, time_index
+from housing_forecast.features import LISTING_WEIGHT, official_us_prices, state_panel, time_index
 from housing_forecast.seasonal import level_plus_season, seasonal_naive
 from housing_forecast.tables import Forecast, interval_quantiles, national_weights, quantile_column
 
@@ -50,6 +50,7 @@ class StatisticalForecast:
     forecast: Forecast
     history: pd.DataFrame
     backtest: dict[str, Any]
+    national_history: pd.DataFrame | None = None  # only when the US price has its own series
 
     @property
     def label(self) -> str:
@@ -143,8 +144,19 @@ def statistical_forecast(raw: pd.DataFrame, config: Config) -> StatisticalForeca
         for idx in prices.index
     ])
 
+    dates = frame.drop_duplicates("time_idx").set_index("time_idx")["date"].sort_index()
+
     methods = _methods(config)
     replays = {k: replay(m, log_prices, weights, horizon, s.min_history_months - 1) for k, m in methods.items()}
+    us_prices = official_us_prices(raw, config)
+    if us_prices is not None:
+        # The US median is forecast from its own history: averaging state medians doesn't give it.
+        us_prices = us_prices.reindex(pd.DatetimeIndex(dates))
+        if us_prices.isna().any():
+            raise ValueError("The official US price must be available for every month.")
+        log_us = np.log(us_prices.to_numpy())[:, None]
+        for k, m in methods.items():
+            replays[k].national = replay(m, log_us, np.ones_like(log_us), horizon, s.min_history_months - 1).national
     origins = range(max(s.min_history_months - 1, latest - s.evaluation_origins), latest)
     scores = {k: _mape(r.state[origins.start : origins.stop], axis=(1, 2)) for k, r in replays.items()}
     wins = int((scores[LEVEL_SEASON] < scores[SEASONAL_NAIVE]).sum())
@@ -155,7 +167,6 @@ def statistical_forecast(raw: pd.DataFrame, config: Config) -> StatisticalForeca
     state_inside, checked = _coverage(chosen.state, origins, s.calibration_origins, coverage)
     national_inside, _ = _coverage(chosen.national, origins, s.calibration_origins, coverage)
     recent = {k: r.state[origins.start : origins.stop] for k, r in replays.items()}
-    dates = frame.drop_duplicates("time_idx").set_index("time_idx")["date"]
 
     def rounded(value: float) -> float | None:
         return None if np.isnan(value) else round(float(value), 4)
@@ -183,7 +194,10 @@ def statistical_forecast(raw: pd.DataFrame, config: Config) -> StatisticalForeca
     median = np.exp(methods[method](log_prices, horizon))
     state_width = half_widths(chosen.state, latest, s.calibration_origins, coverage)
     national_width = half_widths(chosen.national, latest, s.calibration_origins, coverage)
-    national_median = median @ (weights[-1] / weights[-1].sum())
+    if us_prices is None:
+        national_median = median @ (weights[-1] / weights[-1].sum())
+    else:
+        national_median = np.exp(methods[method](log_us, horizon))[:, 0]
     last_date = dates[latest]
     future = [last_date + pd.DateOffset(months=h) for h in range(1, horizon + 1)]
     lower, upper = (quantile_column(q) for q in interval_quantiles(config))
@@ -208,4 +222,7 @@ def statistical_forecast(raw: pd.DataFrame, config: Config) -> StatisticalForeca
         backtest["mape"][PERSISTENCE], 100 * backtest["state_coverage"], 100 * coverage,
     )
     columns = ["state", "date", target] + ([LISTING_WEIGHT] if LISTING_WEIGHT in frame else [])
-    return StatisticalForecast(method, Forecast(state_table, national_table, last_date), frame[columns], backtest)
+    national_history = None if us_prices is None else us_prices.rename_axis("date").reset_index()
+    return StatisticalForecast(
+        method, Forecast(state_table, national_table, last_date), frame[columns], backtest, national_history
+    )

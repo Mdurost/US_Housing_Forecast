@@ -40,7 +40,20 @@ def test_select_correlated_columns_drops_one_of_each_pair(raw_panel, config):
     assert config.features.target not in dropped
 
 
-def test_fit_features_imputes_without_touching_target(raw_panel, config):
+def test_official_prices_are_the_target_but_never_a_feature(raw_panel, config):
+    frame, spec = fit_features(raw_panel, config)
+    assert spec.aggregation == "official" and spec.target_cleaning is None
+    assert not [c for c in [*spec.time_varying_unknown_reals, *spec.dropped_correlated_columns] if "official" in c]
+    row = frame[(frame["state"] == "tx") & (frame["date"] == "2021-05-01")].iloc[0]
+    source = raw_panel[(raw_panel["state"] == "tx") & (raw_panel["date"] == "2021-05-01")]
+    assert row[config.features.target] == source["official_state_price"].iloc[0]
+
+    with pytest.raises(ValueError, match="ingest"):
+        state_panel(raw_panel.drop(columns=["official_state_price"]), config)
+
+
+def test_fit_features_imputes_without_touching_target(raw_panel, weighted_config):
+    config = weighted_config
     frame, spec = fit_features(raw_panel, config)
     assert not frame[spec.time_varying_unknown_reals].isna().any().any()
     assert spec.time_varying_unknown_reals[0] == config.features.target
@@ -92,13 +105,15 @@ def test_target_cleaning_rules(raw_panel, config):
     assert cleaned.loc[spike, "_target_weight"] == pytest.approx(county.loc[spike, "_listings"] * 0.25)
 
 
-def test_quality_flags_do_not_move_state_price(raw_panel, config):
+def test_quality_flags_do_not_move_state_price(raw_panel, weighted_config):
+    config = weighted_config
     flagged = raw_panel.copy()
     flagged.loc[(flagged["county_fips"] == "01001") & (flagged["date"] >= "2021-01-01"), "quality_flag"] = 1
     pdt.assert_frame_equal(state_panel(flagged, config), state_panel(raw_panel, config))
 
 
-def test_cleaned_counties_do_not_move_state_target(raw_panel, config):
+def test_cleaned_counties_do_not_move_state_target(raw_panel, weighted_config):
+    config = weighted_config
     frame, _ = fit_features(raw_panel, config)
     spiked = raw_panel.copy()
     row = (spiked["county_fips"] == "01001") & (spiked["date"] == "2020-06-01")

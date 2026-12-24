@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from pathlib import Path
@@ -51,7 +52,18 @@ def raw_panel() -> pd.DataFrame:
                         "unemployment_rate": 4 + rng.normal(0, 0.2),
                     }
                 )
-    return pd.DataFrame(rows)
+    panel = pd.DataFrame(rows)
+    # Realtor.com's own medians sit below the average of county medians.
+    prices = panel["median_listing_price"]
+    panel["official_state_price"] = prices.groupby([panel["state"], panel["date"]]).transform("median") * 0.9
+    panel["official_us_price"] = prices.groupby(panel["date"]).transform("median") * 0.8
+    return panel
+
+
+@pytest.fixture
+def weighted_config(config):
+    """State prices averaged from counties, as in forecasts made before official prices were used."""
+    return dataclasses.replace(config, features=dataclasses.replace(config.features, aggregation="listing_weighted"))
 
 
 @pytest.fixture

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from housing_forecast.config import Config, load_config
+from housing_forecast.config import OFFICIAL, Config, load_config
 
 logger = logging.getLogger("housing_forecast")
 
@@ -124,7 +124,7 @@ def cmd_predict(config: Config, args: argparse.Namespace) -> Path:
     raw = _load_raw(config)
     card = load_card(ModelArtifacts.champion(config).model_card)
     use_model = is_publishable(card)
-    result, history, metadata = (_model_forecast if use_model else _statistical_forecast)(raw, config)
+    result, history, national_history, metadata = (_model_forecast if use_model else _statistical_forecast)(raw, config)
 
     tag = _data_tag(result.last_observed_date)
     output_dir = config.resolve(config.paths.output_dir) / "forecasts"
@@ -133,18 +133,25 @@ def cmd_predict(config: Config, args: argparse.Namespace) -> Path:
     national_path = output_dir / f"national_forecast_{tag}.csv"
     history_path = output_dir / f"state_history_{tag}.csv"
     metadata_path = output_dir / f"forecast_metadata_{tag}.json"
+    paths = [state_path, national_path, history_path, metadata_path]
     result.national.to_csv(national_path, index=False)
     # State-level actuals the forecast was built from (plus listing weights for the national view).
     history.rename(columns={config.features.target: "median_listing_price"}).sort_values(["state", "date"]).to_csv(
         history_path, index=False
     )
+    if national_history is not None:
+        national_history_path = output_dir / f"national_history_{tag}.csv"
+        national_history.rename(columns={config.features.target: "median_listing_price"}).to_csv(
+            national_history_path, index=False
+        )
+        paths.append(national_history_path)
     model_keys = ("mlflow_run_id", "registered_version", "created_at", "promoted_at")
     save_card(
         {
             "forecast_month": tag,
             "generated_at": utc_now(),
             "model": {k: card.get(k) for k in model_keys} if use_model else {},
-            "national_weighting": config.forecast.national_weighting,
+            "national_weighting": config.forecast.national_weighting if national_history is None else OFFICIAL,
             **metadata,
         },
         metadata_path,
@@ -155,7 +162,7 @@ def cmd_predict(config: Config, args: argparse.Namespace) -> Path:
     if use_model:
         # Attach forecasts to the champion's MLflow run so each model's predictions are traceable.
         Tracker(config).attach_artifacts(
-            card.get("mlflow_run_id"), [state_path, national_path, history_path, metadata_path], f"forecasts/{tag}"
+            card.get("mlflow_run_id"), paths, f"forecasts/{tag}"
         )
     national = result.national.set_index("date").round(0).reset_index()
     logger.info("Forecasts written to %s\n%s", output_dir, national.to_string(index=False))
@@ -163,12 +170,13 @@ def cmd_predict(config: Config, args: argparse.Namespace) -> Path:
 
 
 def _statistical_forecast(raw: pd.DataFrame, config: Config):
+    from housing_forecast.features import target_rules
     from housing_forecast.statistical import statistical_forecast
 
     result = statistical_forecast(raw, config)
     metadata = {
         "forecaster": {"kind": "statistical", "id": result.method, "label": result.label, "backtest": result.backtest},
-        "target": {"aggregation": config.features.aggregation, "cleaning": config.features.target_cleaning},
+        "target": {"aggregation": config.features.aggregation, "cleaning": target_rules(config)},
         "interval": {
             "nominal_coverage": config.forecast.interval_coverage,
             "calibrated": True,
@@ -176,13 +184,13 @@ def _statistical_forecast(raw: pd.DataFrame, config: Config):
             "tested_coverage_national": result.backtest["national_coverage"],
         },
     }
-    return result.forecast, result.history, metadata
+    return result.forecast, result.history, result.national_history, metadata
 
 
 def _model_forecast(raw: pd.DataFrame, config: Config):
     from housing_forecast.artifacts import load_calibration, load_model_and_frame
-    from housing_forecast.features import LISTING_WEIGHT
-    from housing_forecast.predict import forecast
+    from housing_forecast.features import LISTING_WEIGHT, official_us_prices
+    from housing_forecast.predict import anchor_national, forecast
     from housing_forecast.provenance import ModelArtifacts
 
     champion = ModelArtifacts.champion(config)
@@ -202,7 +210,12 @@ def _model_forecast(raw: pd.DataFrame, config: Config):
         },
     }
     history = frame[["state", "date", spec.target] + ([LISTING_WEIGHT] if LISTING_WEIGHT in frame else [])]
-    return forecast(model, frame, spec, config, calibration), history, metadata
+    result = forecast(model, frame, spec, config, calibration)
+    us_prices = official_us_prices(raw, config)
+    if us_prices is None:
+        return result, history, None, metadata
+    result = anchor_national(result, frame, spec.target, us_prices, config)
+    return result, history, us_prices.rename_axis("date").reset_index(), metadata
 
 
 def cmd_tune(config: Config, args: argparse.Namespace) -> None:

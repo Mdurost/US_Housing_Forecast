@@ -50,8 +50,14 @@ def test_missing_required_column_stops_early(raw_panel, vconfig):
                                                             df["median_listing_price"])),
          "target_in_range"),
         (lambda df: pd.concat([df, df.tail(1).assign(date=pd.Timestamp("2030-01-01"))]), "no_future_dates"),
+        (lambda df: df.drop(columns=["official_us_price"]), "official_prices_present"),
+        (lambda df: df.assign(official_state_price=df["official_state_price"].mask(
+            (df["date"] == df["date"].max()) & (df["state"] == "ny"))), "official_prices_present"),
+        (lambda df: df.assign(official_us_price=df["official_us_price"].mask(df["date"] == "2020-03-01")),
+         "official_prices_present"),
     ],
-    ids=["duplicates", "missing_state", "row_drop", "sparse_critical", "bad_prices", "future_dates"],
+    ids=["duplicates", "missing_state", "row_drop", "sparse_critical", "bad_prices", "future_dates",
+         "no_official_column", "official_state_late", "official_us_gap"],
 )
 def test_errors_are_detected(raw_panel, vconfig, mutate, expected):
     report = validate_panel(mutate(raw_panel.copy()), vconfig, today=TODAY)
@@ -69,8 +75,8 @@ def test_staleness(raw_panel, vconfig):
 def test_warnings_do_not_block(raw_panel, vconfig):
     latest = raw_panel["date"] == raw_panel["date"].max()
     jumped = raw_panel.assign(
-        median_listing_price=np.where(latest & (raw_panel["state"] == "ca"), raw_panel["median_listing_price"] * 1.5,
-                                      raw_panel["median_listing_price"]),
+        official_state_price=np.where(latest & (raw_panel["state"] == "ca"), raw_panel["official_state_price"] * 1.5,
+                                      raw_panel["official_state_price"]),
         unemployment_rate=np.where(latest, np.nan, raw_panel["unemployment_rate"]),
     )
     report = validate_panel(jumped, vconfig, today=TODAY)

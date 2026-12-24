@@ -4,7 +4,7 @@
   "rows": 387951,
   "errors": 0,
   "warnings": 0,
-  "validated_at": "2026-12-23T19:18:06Z",
+  "validated_at": "2026-12-23T21:40:29Z",
   "checks": [
     {
       "name": "required_columns",
@@ -98,6 +98,13 @@
       "value": 387951
     },
     {
+      "name": "official_prices_present",
+      "severity": "error",
+      "passed": true,
+      "detail": "US and 51 states have a 2026-11 price",
+      "value": []
+    },
+    {
       "name": "state_price_changes",
       "severity": "warning",
       "passed": true,
@@ -110,16 +117,6 @@
       "passed": true,
       "detail": "stable",
       "value": {}
-    },
-    {
-      "name": "target_cleaning_history",
-      "severity": "warning",
-      "passed": true,
-      "detail": "4.3% of county-month prices removed as implausible or too thin (warn above 10%); 32% carry Realtor.com's quality flag and are down-weighted",
-      "value": {
-        "removed_fraction": 0.0434,
-        "quality_flagged_fraction": 0.3246
-      }
     },
     {
       "name": "new_data_since_champion",

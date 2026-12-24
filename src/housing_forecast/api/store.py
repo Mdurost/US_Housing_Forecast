@@ -10,7 +10,7 @@ from typing import Any
 
 import pandas as pd
 
-from housing_forecast.config import Config
+from housing_forecast.config import OFFICIAL, Config
 from housing_forecast.provenance import ModelArtifacts, load_card
 
 TAG_PATTERN = re.compile(r"^\d{4}-\d{2}$")
@@ -79,17 +79,23 @@ class ForecastStore:
 
     def history(self, tag: str, months: int | None = None) -> pd.DataFrame:
         """State prices the forecast was built from, optionally only the newest ``months``."""
+        return self._history("state", tag, months)
+
+    def _history(self, level: str, tag: str, months: int | None) -> pd.DataFrame:
         try:
-            frame = self._frame(self.forecast_dir / f"state_history_{tag}.csv")
+            frame = self._frame(self.forecast_dir / f"{level}_history_{tag}.csv")
         except NotFound as exc:
             raise NotFound(f"No history saved with forecast {tag}; re-run predict.") from exc
         return frame if months is None else frame[frame["date"] > frame["date"].max() - pd.DateOffset(months=months)]
 
     def national_history(self, tag: str, months: int | None = None) -> pd.DataFrame:
-        """National series, weighting states exactly like the national forecast."""
+        """National prices the forecast was built from (older ones: states averaged like the forecast)."""
+        weighting = self.method(tag).get("national_weighting")
+        if weighting == OFFICIAL:
+            return self._history("national", tag, months)
         frame = self.history(tag, months)
         weights = pd.Series(1.0, index=frame.index)
-        if self.method(tag).get("national_weighting") == "listings" and "listing_weight" in frame:
+        if weighting == "listings" and "listing_weight" in frame:
             # The forecast's weights (newest month) for every month, so a changing mix of
             # listings between states doesn't look like a price change.
             newest = frame[frame["date"] == frame["date"].max()].set_index("state")["listing_weight"]

@@ -17,8 +17,8 @@ import holidays
 import numpy as np
 import pandas as pd
 
-from housing_forecast.clean import drop_lag_columns
-from housing_forecast.config import Config
+from housing_forecast.clean import STATE_PRICE, US_PRICE, drop_lag_columns
+from housing_forecast.config import OFFICIAL, Config
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ LISTINGS = "_listings"
 TARGET_WEIGHT = "_target_weight"
 COUNTY_ID = "_county"
 LISTING_WEIGHT = "listing_weight"  # state-level total active listings (national weights)
-HELPER_COLUMNS = {LISTINGS, TARGET_WEIGHT, COUNTY_ID, LISTING_WEIGHT}
+HELPER_COLUMNS = {LISTINGS, TARGET_WEIGHT, COUNTY_ID, LISTING_WEIGHT, STATE_PRICE, US_PRICE}
 
 
 @dataclass
@@ -62,6 +62,12 @@ class FeatureSpec:
     @classmethod
     def load(cls, path: Path | str) -> FeatureSpec:
         return cls(**json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def target_rules(config: Config) -> dict[str, float] | None:
+    """County cleaning rules behind the configured target; official prices need none."""
+    feats = config.features
+    return dict(feats.target_cleaning) if feats.target_cleaning and feats.aggregation != OFFICIAL else None
 
 
 def sanitize_column_names(columns: pd.Index) -> pd.Index:
@@ -184,11 +190,12 @@ def select_correlated_columns(df: pd.DataFrame, threshold: float, target: str) -
 def aggregate_to_state(df: pd.DataFrame, target: str | None = None, aggregation: str = "mean") -> pd.DataFrame:
     """County -> state x month. Covariates are averaged; the target follows ``aggregation``.
 
+    ``official`` takes Realtor.com's own state median instead of combining counties.
     ``listing_weighted`` weights each county's median by its active listings, approximating the
     state-wide median listing price. State-months whose counties were all cleaned out have no
     target and are dropped.
     """
-    helpers = [c for c in (LISTINGS, TARGET_WEIGHT, COUNTY_ID) if c in df.columns]
+    helpers = [c for c in (LISTINGS, TARGET_WEIGHT, COUNTY_ID, STATE_PRICE, US_PRICE) if c in df.columns]
     agg = {
         column: "mean" if pd.api.types.is_numeric_dtype(df[column]) else "max"
         for column in df.columns
@@ -205,8 +212,12 @@ def aggregate_to_state(df: pd.DataFrame, target: str | None = None, aggregation:
         weight_total = weights.groupby([df[c] for c in GROUP_COLUMNS]).sum()
         weighted = weighted_sum / weight_total.where(weight_total > 0)
         state[target] = weighted.fillna(state[target])  # no positive weights -> plain mean
+    elif target is not None and aggregation == OFFICIAL:
+        if STATE_PRICE not in df:
+            raise ValueError("The processed data has no official state prices; run `housing-forecast ingest` again.")
+        state[target] = grouped[STATE_PRICE].first()
     elif target is not None and aggregation != "mean":
-        raise ValueError(f"Unknown aggregation {aggregation!r}; expected 'listing_weighted' or 'mean'.")
+        raise ValueError(f"Unknown aggregation {aggregation!r}; expected 'official', 'listing_weighted' or 'mean'.")
     state = state.reset_index()
     if target is not None:
         state = state.dropna(subset=[target])
@@ -224,8 +235,17 @@ def state_target_series(
 def state_panel(raw: pd.DataFrame, config: Config) -> pd.DataFrame:
     """State x month prices (configured target definition) and listing weights, without covariates."""
     feats = config.features
-    state = _aggregate_target(raw, config, feats.aggregation, feats.target_cleaning)
+    state = _aggregate_target(raw, config, feats.aggregation, target_rules(config))
     return state[["state", "date", feats.target, LISTING_WEIGHT]].sort_values(["state", "date"]).reset_index(drop=True)
+
+
+def official_us_prices(raw: pd.DataFrame, config: Config) -> pd.Series | None:
+    """Realtor.com's US median by month, or None when prices are built from counties instead."""
+    if config.features.aggregation != OFFICIAL or US_PRICE not in raw:
+        return None
+    months = pd.to_datetime(raw["date"]).dt.to_period("M").dt.to_timestamp()
+    prices = raw.groupby(months)[US_PRICE].first()
+    return prices[prices.index >= pd.Timestamp(config.features.min_date)].rename(config.features.target)
 
 
 def _aggregate_target(
@@ -233,7 +253,7 @@ def _aggregate_target(
 ) -> pd.DataFrame:
     target = config.features.target
     county = prepare_county_frame(raw, config, cleaning)
-    keep = [*GROUP_COLUMNS, "date", target, LISTINGS, TARGET_WEIGHT]
+    keep = [*GROUP_COLUMNS, "date", target, LISTINGS, TARGET_WEIGHT, STATE_PRICE]
     state = aggregate_to_state(county[[c for c in keep if c in county]], target, aggregation)
     state["state"] = state["state"].astype(str)
     return state
@@ -316,7 +336,7 @@ def fit_features(
     horizon = config.dataset.max_prediction_length
     holdout = horizon if holdout_months is None else holdout_months
     aggregation = reuse.aggregation if reuse else feats.aggregation
-    cleaning = reuse.target_cleaning if reuse else (dict(feats.target_cleaning) if feats.target_cleaning else None)
+    cleaning = reuse.target_cleaning if reuse else target_rules(config)
 
     county = prepare_county_frame(df, config, cleaning)
     last_month = county["date"].max()

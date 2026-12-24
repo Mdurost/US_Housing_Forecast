@@ -10,11 +10,14 @@ import logging
 import numpy as np
 import pandas as pd
 
-from housing_forecast.config import Config
+from housing_forecast.config import OFFICIAL, Config
 
 logger = logging.getLogger(__name__)
 
 LAG_COLUMN_PATTERN = r"(?:^|_)(?:mm|yy)(?:_|$)"
+# Realtor.com's own medians, repeated on every county row of the state and month.
+STATE_PRICE = "official_state_price"
+US_PRICE = "official_us_price"
 TEXT_COLUMNS = ["county_fips", "county_name", "city", "state", "cbsa_title"]
 REQUIRED_KEYS = ["county_fips", "date"]
 NONNEGATIVE_COLUMNS = {
@@ -218,6 +221,32 @@ def merge_realtor(realtor: pd.DataFrame, hotness: pd.DataFrame) -> pd.DataFrame:
     return merged
 
 
+def clean_official_prices(frame: pd.DataFrame, name: str, by_state: bool) -> pd.DataFrame:
+    """Realtor.com's published median listing price per month (and state), as column ``name``."""
+    month = pd.to_numeric(frame["month_date_yyyymm"], errors="coerce")
+    frame = frame[month.notna()]
+    out = pd.DataFrame({"date": pd.to_datetime(month.dropna().astype(int).astype(str), format="%Y%m")})
+    if by_state:
+        out["state"] = frame["state_id"].astype("string").str.strip().str.lower()
+    out[name] = pd.to_numeric(frame["median_listing_price"], errors="coerce")
+    return out.reset_index(drop=True)
+
+
+def add_official_prices(panel: pd.DataFrame, sources: dict[str, pd.DataFrame], config: Config) -> pd.DataFrame:
+    missing = [name for name in ("realtor_state", "realtor_country") if name not in sources]
+    if missing:
+        if config.features.aggregation == OFFICIAL:
+            raise ValueError(
+                f"Sources {missing} are needed for official prices. Snapshots saved before they were added can only "
+                "be rebuilt with --set features.aggregation=listing_weighted."
+            )
+        return panel
+    states = clean_official_prices(sources["realtor_state"], STATE_PRICE, by_state=True)
+    country = clean_official_prices(sources["realtor_country"], US_PRICE, by_state=False)
+    panel = panel.merge(states, on=["date", "state"], how="left", validate="many_to_one")
+    return panel.merge(country, on="date", how="left", validate="many_to_one")
+
+
 def standardize_panel(panel: pd.DataFrame) -> pd.DataFrame:
     """Type coercion, validity checks, and de-duplication for the county x month panel."""
     panel = panel.copy()
@@ -272,7 +301,7 @@ def build_panel(sources: dict[str, pd.DataFrame], config: Config) -> pd.DataFram
     panel = panel.merge(census, on=["county_fips", "year"], how="left", validate="many_to_one")
     panel = panel.drop(columns=["year", "county_name"], errors="ignore")
 
-    panel = standardize_panel(panel)
+    panel = add_official_prices(standardize_panel(panel), sources, config)
     panel, lag_columns = drop_lag_columns(panel)
     logger.info("Dropped %d lag features", len(lag_columns))
     panel = panel.dropna(subset=[config.features.target])

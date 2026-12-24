@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from housing_forecast.accuracy import current_forecaster_id
+from housing_forecast.api.store import ForecastStore
 from housing_forecast.cli import main
 from housing_forecast.provenance import is_publishable
 from housing_forecast.seasonal import level_plus_season, seasonal_naive
@@ -47,7 +48,8 @@ def test_ranges_only_use_errors_known_at_the_forecast_date():
     assert half_widths(errors, origin=5, window=24, coverage=0.8) is None
 
 
-def test_publishes_level_plus_season_when_it_wins(config):
+def test_publishes_level_plus_season_when_it_wins(weighted_config):
+    config = weighted_config
     rng = np.random.default_rng(1)
     walk = np.cumsum(rng.normal(0, 0.02, (84, 3)), axis=0)
     result = statistical_forecast(_panel(lambda s, t: 12 + walk[t, s] + SEASON[t % 12]), config)
@@ -62,12 +64,37 @@ def test_publishes_level_plus_season_when_it_wins(config):
     assert result.backtest["state_coverage"] >= 0.7
 
 
-def test_falls_back_to_same_month_last_year(config):
+def test_falls_back_to_same_month_last_year(weighted_config):
+    config = weighted_config
     # Every year repeats exactly, with a pattern so different per state that sharing it hurts.
     pattern = np.random.default_rng(2).normal(0, 0.2, (12, 3))
     result = statistical_forecast(_panel(lambda s, t: 12 + pattern[t % 12, s]), config)
     assert result.method == "seasonal_naive"
     assert result.backtest["mape"]["seasonal_naive"] == pytest.approx(0, abs=1e-6)
+
+
+def test_us_price_is_forecast_from_its_own_series(config):
+    """The US median follows its own path, not the (here flat) average of the states."""
+    rng = np.random.default_rng(3)
+    walk = np.cumsum(rng.normal(0, 0.02, 84))
+    panel = _panel(lambda s, t: 12 + SEASON[t % 12] + rng.normal(0, 0.01))
+    month = panel["date"].dt.year * 12 + panel["date"].dt.month
+    month -= month.min()
+    panel["official_state_price"] = panel["median_listing_price"] * 0.9
+    us = np.exp(11 + walk + SEASON[np.arange(84) % 12])
+    panel["official_us_price"] = us[month]
+    result = statistical_forecast(panel, config)
+
+    assert result.national_history["median_listing_price"].tolist() == pytest.approx(us.tolist())
+    method = level_plus_season if result.method == "level_season" else seasonal_naive
+    expected = np.exp(method(np.log(us)[:, None], 3))[:, 0]
+    assert result.forecast.national["median_forecast"].to_numpy() == pytest.approx(expected)
+    state_errors, national_errors = result.backtest["mape"], result.backtest["national_mape"]
+    assert national_errors["persistence"] != pytest.approx(state_errors["persistence"], rel=0.05)
+
+    panel.loc[panel["date"] == "2020-01-01", "official_us_price"] = np.nan
+    with pytest.raises(ValueError, match="official US price"):
+        statistical_forecast(panel, config)
 
 
 def test_only_models_that_passed_the_current_gate_are_published():
@@ -95,4 +122,9 @@ def test_predict_ignores_a_champion_from_the_old_gate(raw_panel, config, tmp_pat
     metadata = json.loads((forecasts / "forecast_metadata_2022-06.json").read_text())
     assert metadata["forecaster"]["kind"] == "statistical" and metadata["model"] == {}
     assert len(pd.read_csv(forecasts / "state_forecast_2022-06.csv")) == 4 * 3
+    # What the dashboard reads: the official US price, for the months the forecast used.
+    assert metadata["national_weighting"] == "official"
+    published = ForecastStore(config).national_history("2022-06", 12)
+    official = raw_panel.groupby("date")["official_us_price"].first()
+    assert published["median_listing_price"].tolist() == pytest.approx(official.tail(12).tolist())
     assert current_forecaster_id(forecasts, config) == f"statistical:{metadata['forecaster']['id']}"

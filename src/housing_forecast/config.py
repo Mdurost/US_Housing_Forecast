@@ -9,6 +9,8 @@ from typing import Any
 
 import yaml
 
+OFFICIAL = "official"  # features.aggregation: use Realtor.com's own state and US medians
+
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "configs" / "default.yaml"
 
 
@@ -53,7 +55,7 @@ class FeaturesConfig:
     excluded_unknown_reals: list[str] = field(
         default_factory=lambda: ["year", "time_idx", "quality_flag", "cbsa_code"]
     )
-    aggregation: str = "listing_weighted"
+    aggregation: str = OFFICIAL
     weight_column: str = "active_listing_count"
     target_cleaning: dict[str, float] | None = field(
         default_factory=lambda: {
