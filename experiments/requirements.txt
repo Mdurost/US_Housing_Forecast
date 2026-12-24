@@ -1,3 +1,5 @@
-# Extra packages for experiments only. Never add these to requirements-publish.txt or dashboard/requirements.txt.
+# Extra packages for experiments and the monthly shadow forecasts. Never add these to requirements-publish.txt or
+# dashboard/requirements.txt: the published forecast and the live site must not depend on them.
 #   pip install -r requirements.txt -r experiments/requirements.txt
 lightgbm==4.7.0
+scipy==1.17.1

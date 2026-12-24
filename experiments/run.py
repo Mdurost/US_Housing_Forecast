@@ -1,6 +1,6 @@
 """Score experimental methods against the published one on the same past forecast dates.
 
-    python -m experiments.run                       # every method
+    python -m experiments.run                       # every method (a few minutes)
     python -m experiments.run --only fading_trend   # one or more methods
 
 Reads the processed dataset and writes outputs/experiments/scores_<YYYY-MM>.csv. Published files and
@@ -15,23 +15,15 @@ import logging
 import numpy as np
 import pandas as pd
 
+from experiments.data import load_features, load_prices
 from experiments.methods import METHODS, Method
 from housing_forecast.config import Config, load_config
-from housing_forecast.features import load_processed_data, official_us_prices, state_panel
+from housing_forecast.features import load_processed_data
 from housing_forecast.statistical import LABELS, LEVEL_SEASON, _mape, _methods, replay
 
 logger = logging.getLogger(__name__)
 
 BOOM_END = pd.Timestamp("2022-12-01")  # last forecast date counted as the price boom
-
-
-def load_prices(raw: pd.DataFrame, config: Config) -> tuple[np.ndarray, np.ndarray, pd.DatetimeIndex]:
-    """Log prices for the states (months x states) and the US (months x 1), and their months."""
-    prices = state_panel(raw, config).pivot(index="date", columns="state", values=config.features.target).ffill()
-    us = official_us_prices(raw, config)
-    if us is None:
-        raise ValueError("Experiments need the official prices; run `housing-forecast ingest` first.")
-    return np.log(prices.to_numpy()), np.log(us.reindex(prices.index).to_numpy())[:, None], prices.index
 
 
 def periods(dates: pd.DatetimeIndex, recent: int) -> dict[str, np.ndarray]:
@@ -43,32 +35,37 @@ def periods(dates: pd.DatetimeIndex, recent: int) -> dict[str, np.ndarray]:
 
 
 def replay_errors(
-    method: Method, states: np.ndarray, us: np.ndarray, config: Config
+    method: Method, log_prices: np.ndarray, config: Config, extra: np.ndarray | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
     """Log errors (actual - forecast) for states and US: date x months ahead x series."""
     horizon, first = config.dataset.max_prediction_length, config.statistical.min_history_months - 1
-    forecast = method.build(config)
+    build = method.build(config)
+
+    def forecast(known: np.ndarray, horizon: int) -> np.ndarray:
+        return build(known, horizon) if extra is None else build(known, horizon, extra[: len(known)])
 
     def errors(prices: np.ndarray) -> np.ndarray:
         return replay(forecast, prices, np.ones_like(prices), horizon, first).state[first:-1]
 
     if method.pooled:
-        both = errors(np.hstack([states, us]))
+        both = errors(log_prices)
         return both[..., :-1], both[..., -1:]
-    return errors(states), errors(us)
+    return errors(log_prices[:, :-1]), errors(log_prices[:, -1:])
 
 
 def score(raw: pd.DataFrame, config: Config, only: list[str] | None = None) -> pd.DataFrame:
     """One row per method and period. Errors are average % errors; positive bias = forecasts too high."""
-    states, us, months = load_prices(raw, config)
-    dates = months[config.statistical.min_history_months - 1 : -1]
+    prices = load_prices(raw, config)
+    log_prices = np.log(prices.to_numpy())
+    dates = prices.index[config.statistical.min_history_months - 1 : -1]
     current = {name: Method(LABELS[name], lambda _, f=f: f) for name, f in _methods(config).items()}
     chosen = {name: METHODS[name] for name in only or METHODS}
 
     labels, errors = {}, {}
     for name, method in {**current, **chosen}.items():
         logger.info("Replaying %s at %d dates", method.label, len(dates))
-        labels[name], errors[name] = method.label, replay_errors(method, states, us, config)
+        extra = load_features(raw, config, method.features)[0] if method.features else None
+        labels[name], errors[name] = method.label, replay_errors(method, log_prices, config, extra)
     for name, method in chosen.items():
         # Averaging log errors is the same as averaging the two log forecasts.
         labels[f"{name}_average"] = f"Average: {method.label} and published"

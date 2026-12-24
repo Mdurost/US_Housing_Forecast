@@ -16,6 +16,7 @@ on:
       - requirements-publish.txt
       - configs/default.yaml
       - src/housing_forecast/**
+      - experiments/**
 
 permissions:
   contents: write
@@ -47,6 +48,15 @@ jobs:
           $CLI predict
           $CLI accuracy --no-fail
 
+      # Trial forecasts for the dashboard's comparison, saved to published/shadow/. A failure here, including
+      # in installing their packages, must not stop the real forecast; it is reported at the end.
+      - name: Shadow forecasts
+        id: shadow
+        continue-on-error: true
+        run: |
+          pip install -r experiments/requirements.txt
+          python -m experiments.shadow --set paths.output_dir=published
+
       - name: Publish when there is a new month
         if: github.event_name != 'pull_request'
         run: |
@@ -77,3 +87,9 @@ jobs:
       - name: Alert if past forecasts turned out inaccurate
         if: github.event_name != 'pull_request'
         run: $CLI accuracy
+
+      - name: Alert if the shadow forecasts failed
+        if: steps.shadow.outcome == 'failure'
+        run: |
+          echo "::error::The published forecast is fine, but the shadow forecasts failed. See that step's log."
+          exit 1

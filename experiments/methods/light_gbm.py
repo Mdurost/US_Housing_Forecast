@@ -1,4 +1,5 @@
-"""LightGBM on price history: one model per month ahead, shared by all series, refit at every forecast date.
+"""LightGBM on price history and optional extra features: one model
+per month ahead, shared by all series, refit at every forecast date.
 
 It predicts the price change from the forecast date, so it can learn how far recent growth carries on.
 """
@@ -7,7 +8,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-import lightgbm as lgb
 import numpy as np
 
 from housing_forecast.config import Config
@@ -44,20 +44,27 @@ def features(log_prices: np.ndarray, t: int, ahead: int) -> np.ndarray:
     ])
 
 
-def build(config: Config) -> Callable[[np.ndarray, int], np.ndarray]:
+def build(config: Config) -> Callable[..., np.ndarray]:
+    import lightgbm as lgb  # on use, so other methods run where it isn't installed
+
     params = {**PARAMS, "seed": config.seed}
 
-    def forecast(log_prices: np.ndarray, horizon: int) -> np.ndarray:
+    def forecast(log_prices: np.ndarray, horizon: int, extra: np.ndarray | None = None) -> np.ndarray:
+        """``extra``: months x series x feature, for the same months and series as ``log_prices``."""
+        def inputs(t: int, ahead: int) -> np.ndarray:
+            own = features(log_prices, t, ahead)
+            return own if extra is None else np.hstack([own, extra[t]])
+
         if horizon > SEASON_LENGTH:
             raise ValueError(f"LightGBM features support at most {SEASON_LENGTH} months ahead.")
         last = len(log_prices) - 1
         out = []
         for ahead in range(1, horizon + 1):
             months = range(12, last - ahead + 1)  # only changes that have already happened
-            x = np.vstack([features(log_prices, t, ahead) for t in months])
+            x = np.vstack([inputs(t, ahead) for t in months])
             y = np.concatenate([log_prices[t + ahead] - log_prices[t] for t in months])
             model = lgb.train(params, lgb.Dataset(x, y), num_boost_round=TREES)
-            out.append(log_prices[last] + model.predict(features(log_prices, last, ahead)))
+            out.append(log_prices[last] + model.predict(inputs(last, ahead)))
         return np.stack(out)
 
     return forecast

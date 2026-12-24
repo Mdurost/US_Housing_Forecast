@@ -1,10 +1,12 @@
 import dataclasses
 
 import numpy as np
+import pandas as pd
 import pytest
 
 pytest.importorskip("lightgbm", reason="pip install -r experiments/requirements.txt")
 
+from experiments.data import ECONOMY, MARKET, load_features
 from experiments.methods import METHODS
 from experiments.run import score
 
@@ -38,3 +40,18 @@ def test_methods_carry_growth_forward(config):
         forecast = method.build(config)(growing, 12)
         assert forecast.shape == (12, 3), name
         assert (forecast[-1] > published[-1] + 0.03).all(), name
+
+
+def test_features_only_use_what_was_out_at_the_time(raw_panel, config):
+    before, names = load_features(raw_panel, config, (MARKET, ECONOMY))
+    months = sorted(raw_panel.loc[raw_panel["date"] >= config.features.min_date, "date"].unique())
+    cut = 30
+    changed = raw_panel.copy()
+    later = changed["date"] > pd.Timestamp(months[cut])
+    changed.loc[later, ["active_listing_count", "hotness_score", "unemployment_rate", "U.S. 30 year FRM"]] *= 3
+    # Unemployment for a month is only used from the month after.
+    changed.loc[changed["date"] == pd.Timestamp(months[cut]), "unemployment_rate"] *= 3
+    after, _ = load_features(changed, config, (MARKET, ECONOMY))
+    np.testing.assert_allclose(after[: cut + 1], before[: cut + 1])
+    for name in ("active_listing_count_growth12", "hotness_score_level", "unemployment_rate_level", "U_S_30_year_FRM_level"):
+        assert not np.allclose(after[cut + 1 :, :, names.index(name)], before[cut + 1 :, :, names.index(name)]), name
