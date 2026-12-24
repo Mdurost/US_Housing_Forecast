@@ -73,7 +73,7 @@ Don't run these unless asked: `train`, `backtest`, `tune` (slow; want a GPU), `i
 
 **One price definition at a time.** The default `features.aggregation: official` uses Realtor.com's own medians. `official_state_price` and `official_us_price` are targets, never model inputs. The US price is forecast from its own history, not averaged from states. `listing_weighted` and `mean` remain only so older forecasts and models are scored on the prices they were built on, so don't remove them.
 
-**Forecast files are an interface.** Older files stay readable, so treat new metadata fields as optional. `cmd_predict` writes the state CSV last, because its existence makes the month visible. If you change the format, update `ForecastStore`, both dashboard clients and the `outputs` fixture. The live app may need a reboot after deployment (see the README).
+**Forecast files are an interface.** Older files stay readable, so treat new metadata fields as optional. `cmd_predict` writes the state CSV last, because its existence makes the month visible. If you change the format, update `ForecastStore`, both dashboard clients and the `outputs` fixture. After a deployment, `dashboard/fresh_code.py` reloads changed modules in the running app; keep its call in `app.py` above every other `dashboard` import.
 
 **Two dashboard clients, one interface.** `dashboard/api_client.py` (HTTP) and `dashboard/file_client.py` (files) must return the same results for every method the pages call.
 
