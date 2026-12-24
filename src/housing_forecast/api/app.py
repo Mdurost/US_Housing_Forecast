@@ -80,6 +80,12 @@ class HistoryResponse(BaseModel):
     rows: list[dict[str, Any]]
 
 
+class ComparisonResponse(BaseModel):
+    forecast_month: str = Field(description="Forecast these methods are compared with (YYYY-MM)")
+    rows: list[dict[str, Any]] = Field(description="Forecasts by method, state (``us`` = national) and month")
+    tests: list[dict[str, Any]] = Field(description="Average % error at past forecast dates, by method and period")
+
+
 class PipelineRunRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
@@ -383,6 +389,16 @@ def create_app(
         if state and not rows:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"No forecasts for state(s) {state}.")
         return ForecastResponse(forecast_month=tag, model=model_info(tag), method=store.method(tag), rows=rows)
+
+    @router.get("/forecasts/{tag}/comparison", response_model=ComparisonResponse, tags=["forecasts"])
+    def method_comparison(tag: TagPath) -> ComparisonResponse:
+        """Forecasts by methods still being tested, beside the published one. Not available for every month."""
+        tag = tag_or_404(tag)
+        try:
+            rows, tests = store.comparison(tag), store.comparison_tests(tag)
+        except NotFound as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"No comparison saved with forecast {tag}.") from exc
+        return ComparisonResponse(forecast_month=tag, rows=_records(rows), tests=tests.to_dict("records"))
 
     @router.get("/history/{tag}/states", response_model=HistoryResponse, tags=["forecasts"])
     def state_history(

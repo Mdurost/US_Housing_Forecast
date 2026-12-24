@@ -97,7 +97,9 @@ trainer:
   refit_on_full_data: true   # after scoring, retrain on every month before deploying
 
 tuning:
-  study_name: tft_housing_v2
+  # The model settings above came from tft_housing_v2, which compared them on months now used for testing.
+  # Use a new name when the data has moved on: a study only resumes on the same validation months.
+  study_name: tft_housing_v3
   storage: sqlite:///data/studies/tft_optuna.db
   trial_dir: data/studies/optuna_trials
   n_trials: 100

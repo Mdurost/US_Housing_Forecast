@@ -1,3 +1,5 @@
+import dataclasses
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -19,6 +21,7 @@ from housing_forecast.evaluate import (
 )
 from housing_forecast.features import fit_features
 from housing_forecast.predict import anchor_national, build_future_frame
+from housing_forecast.seasonal import level_plus_season
 from housing_forecast.tables import Forecast
 
 
@@ -42,13 +45,13 @@ def frame():
     })
 
 
-def test_baselines_scales_and_metrics(frame):
+def test_baselines_scales_and_metrics(frame, config):
     windows = pd.DataFrame({
         "state": ["ca", "ca", "tx"], "origin_idx": [23, 23, 23], "time_idx": [24, 25, 24], "horizon": [1, 2, 1],
         "actual": [124.0, 125.0, 248.0], "lower": [120.0, 130.0, 240.0], "median": [125.0, 126.0, 250.0],
         "upper": [130.0, 140.0, 260.0],
     })
-    with_baselines = add_baselines(windows, frame, "median_listing_price")
+    with_baselines = add_baselines(windows, frame, "median_listing_price", config)
     assert with_baselines["persistence"].tolist() == [123.0, 123.0, 246.0]
     assert with_baselines["seasonal"].tolist() == [112.0, 113.0, 224.0]
     scales = seasonal_scales(frame, "median_listing_price", before_idx=24)
@@ -61,6 +64,18 @@ def test_baselines_scales_and_metrics(frame):
     assert tft["MASE"] == pytest.approx((1 / 12 + 1 / 12 + 2 / 24) / 3)
     assert tft["Coverage"] == pytest.approx(2 / 3, abs=1e-4)  # 125 is below the [130, 140] interval
     assert pd.isna(metrics.iloc[1]["Coverage"])
+
+
+def test_level_season_baseline_follows_the_published_settings(frame, config):
+    windows = pd.DataFrame({"state": ["ca"], "origin_idx": [23], "time_idx": [24], "horizon": [1]})
+    settings = dataclasses.replace(config.statistical, level_months=1, seasonal_shrinkage=0.0)
+    changed = dataclasses.replace(config, statistical=settings)
+    history = np.log(frame.pivot(index="time_idx", columns="state", values="median_listing_price").loc[:23])
+    expected = np.exp(level_plus_season(history.to_numpy(), 1, 1, 0.0)[0, 0])
+    result = add_baselines(windows, frame, "median_listing_price", changed)["level_season"].iloc[0]
+    assert result == pytest.approx(expected)
+    default = add_baselines(windows, frame, "median_listing_price", config)["level_season"].iloc[0]
+    assert result != pytest.approx(default)
 
 
 def test_national_model_forecast_starts_from_the_official_us_price(config):

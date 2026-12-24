@@ -250,7 +250,7 @@ def _check_target_cleaning(df: pd.DataFrame, config: Config, report: ValidationR
     report.add(
         "target_cleaning_history", WARNING, fraction <= limit,
         f"{fraction:.1%} of county-month prices removed as implausible or too thin (warn above {limit:.0%}); "
-        f"{flagged:.0%} carry Realtor.com's quality flag and are down-weighted",
+        f"{flagged:.0%} carry Realtor.com's quality flag",
         {"removed_fraction": round(fraction, 4), "quality_flagged_fraction": round(flagged, 4)},
     )
 

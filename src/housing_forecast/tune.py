@@ -1,4 +1,8 @@
-"""Hyperparameter search: Lightning LR finder followed by an Optuna study."""
+"""Hyperparameter search: Lightning LR finder followed by an Optuna study.
+
+Settings are compared on the year before every test year used by `train` and `backtest`, so those
+scores stay on data that played no part in choosing the model.
+"""
 
 from __future__ import annotations
 
@@ -60,6 +64,36 @@ def _sqlite_storage(storage: str, config: Config) -> str:
     return prefix + path.as_posix()
 
 
+def hide_test_months(raw: pd.DataFrame, config: Config) -> pd.DataFrame:
+    """Drop every month the TFT is later scored on: the newest test year and the backtest's earlier ones."""
+    b = config.backtest
+    hidden = config.dataset.max_prediction_length + (b.origins - 1) * b.spacing_months
+    dates = pd.to_datetime(raw["date"])
+    return raw[dates <= dates.max() - pd.DateOffset(months=hidden)]
+
+
+def _open_study(config: Config, window: str, **kwargs):
+    """Create or resume the study. Losses are only comparable when measured on the same months."""
+    import optuna
+
+    t = config.tuning
+    study = optuna.create_study(
+        study_name=t.study_name,
+        storage=_sqlite_storage(t.storage, config),
+        direction="minimize",
+        load_if_exists=True,
+        **kwargs,
+    )
+    previous = study.user_attrs.get("validation_window")
+    if study.trials and previous != window:
+        raise ValueError(
+            f"Study {t.study_name!r} compared settings on {previous or 'unrecorded months'}, not {window}. "
+            "Start a new one with --set tuning.study_name=<new name>."
+        )
+    study.set_user_attr("validation_window", window)
+    return study
+
+
 def find_learning_rate(raw: pd.DataFrame, config: Config) -> float:
     from lightning.pytorch.tuner import Tuner
 
@@ -92,13 +126,11 @@ def tune(raw: pd.DataFrame, config: Config, learning_rate: float | None = None) 
     )
 
     t = config.tuning
-    if learning_rate is None:
-        learning_rate = find_learning_rate(raw, config)
-
-    seed_everything(config.seed)
-    frame, spec = fit_features(raw, config)
-    training = build_training_dataset(frame, spec, config)
-    validation = build_validation_dataset(training, frame)
+    raw = hide_test_months(raw, config)
+    last = pd.to_datetime(raw["date"]).max()
+    first = last - pd.DateOffset(months=config.dataset.max_prediction_length - 1)
+    window = f"{first:%Y-%m}..{last:%Y-%m}"
+    logger.info("Comparing settings on %s; later months are kept for testing.", window)
 
     sampler = optuna.samplers.TPESampler(seed=config.seed, multivariate=True)
     pruner = optuna.pruners.HyperbandPruner(
@@ -106,14 +138,14 @@ def tune(raw: pd.DataFrame, config: Config, learning_rate: float | None = None) 
         max_resource=t.max_epochs,
         reduction_factor=t.pruner_reduction_factor,
     )
-    study = optuna.create_study(
-        study_name=t.study_name,
-        storage=_sqlite_storage(t.storage, config),
-        direction="minimize",
-        sampler=sampler,
-        pruner=pruner,
-        load_if_exists=True,
-    )
+    study = _open_study(config, window, sampler=sampler, pruner=pruner)
+    if learning_rate is None:
+        learning_rate = find_learning_rate(raw, config)
+
+    seed_everything(config.seed)
+    frame, spec = fit_features(raw, config)
+    training = build_training_dataset(frame, spec, config)
+    validation = build_validation_dataset(training, frame)
     with _trusted_checkpoint_loading():
         study = optimize_hyperparameters(
             train_dataloader(training, config),
@@ -141,7 +173,7 @@ def tune(raw: pd.DataFrame, config: Config, learning_rate: float | None = None) 
             verbose=1,
         )
 
-    best = {"best_value": float(study.best_value), "params": study.best_trial.params}
+    best = {"best_value": float(study.best_value), "validation_window": window, "params": study.best_trial.params}
     output = config.resolve(config.paths.output_dir) / "tuning" / f"{t.study_name}_best_params.yaml"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(yaml.safe_dump(best, sort_keys=False), encoding="utf-8")

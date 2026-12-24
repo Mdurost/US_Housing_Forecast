@@ -32,6 +32,8 @@ ingest.py -> clean.build_panel -> validation.py -> data/processed/...csv   (coun
 | Data source or merging | `sources:` in the config, `ingest.py`, `clean.py`, `validation.py` |
 | Price definition, model features | `features.py` (`aggregate_to_state`, `fit_features`, `FeatureSpec`) |
 | TFT training, scoring, promotion | `train.py`, `modeling.py`, `evaluate.py`, `calibration.py`, `backtest.py`, `promote.py` |
+| Try a new forecasting method or feature | `experiments/` (see its README); never imported by `src/` |
+| Methods on trial, shown beside the published one | `experiments/shadow.py` (saved to `published/shadow/`), `ForecastStore.comparison`, `methods_figure` in `dashboard/charts.py` |
 | CLI command | `cli.py` (`cmd_*` and `build_parser`) |
 | API endpoint | `api/app.py` (routes), `api/store.py` (file access) |
 | Dashboard | `dashboard/views/` (pages), `charts.py`, `common.py` (cached `fetch`, wording, formatting) |
@@ -41,7 +43,7 @@ ingest.py -> clean.build_panel -> validation.py -> data/processed/...csv   (coun
 ## Commands
 Use the virtual environment in `.venv` (Python 3.13). On Windows, from the repository root:
 ```powershell
-.\.venv\Scripts\python.exe -m ruff check src tests dashboard airflow
+.\.venv\Scripts\python.exe -m ruff check src tests dashboard airflow experiments
 .\.venv\Scripts\python.exe -m pytest -m "not slow" -q       # about 30 s on CPU
 .\.venv\Scripts\python.exe -m pytest -m slow -q             # end-to-end train -> promote -> predict, about 30 s
 .\.venv\Scripts\python.exe -m pytest tests/test_statistical.py -q
@@ -58,7 +60,7 @@ Global options (`--set`, `--config`) go **before** the command.
 Don't run these unless asked: `train`, `backtest`, `tune` (slow; want a GPU), `ingest` (downloads, and replaces the processed dataset), `promote` (replaces the champion in `models/`), `run` (does several of these).
 
 ## Rules that are easy to break
-**No PyTorch on the publishing path.** The monthly job installs only `requirements-publish.txt` (no PyTorch, no MLflow). Modules used by `ingest`, `validate`, `accuracy` and the statistical `predict` must not import them at module level. That covers `cli`, `config`, `ingest`, `clean`, `validation`, `features`, `seasonal`, `statistical`, `calibration`, `tables`, `accuracy`, `provenance` and `tracking`. Import heavy packages inside functions, as `cli.py` and `tracking.py` do. Local tests won't catch a mistake, because PyTorch is installed there.
+**No PyTorch on the publishing path.** The monthly job installs only `requirements-publish.txt` (no PyTorch, no MLflow). Modules used by `ingest`, `validate`, `accuracy` and the statistical `predict` must not import them at module level. That covers `cli`, `config`, `ingest`, `clean`, `validation`, `features`, `seasonal`, `statistical`, `calibration`, `tables`, `accuracy`, `provenance` and `tracking`, plus `experiments/shadow.py` and what it imports. LightGBM is installed only in the shadow step, which may fail without stopping the forecast. Import heavy packages inside functions, as `cli.py` and `tracking.py` do. Local tests won't catch a mistake, because PyTorch is installed there.
 
 **The dashboard needs even less.** The live site installs only `dashboard/requirements.txt` and imports `api/store.py`, `config.py` and `provenance.py`. Those three may use only pandas, PyYAML and the standard library, and `api/__init__.py` must keep loading FastAPI lazily.
 
@@ -67,7 +69,7 @@ Don't run these unless asked: `train`, `backtest`, `tune` (slow; want a GPU), `i
 **No looking ahead.** Anything learned from data uses only what was known at the time:
 - Replays in `statistical.py` use prices up to each past date, and only errors already known by then.
 - `fit_features` learns dropped columns and medians from training months only. Inference reuses the saved `FeatureSpec`; never refit it.
-- The TFT's test year is scored once and never used for training, early stopping or calibration.
+- The TFT's test year is scored once and never used for tuning, training, early stopping or calibration. `tune` also hides the backtest's test years.
 
 **One price definition at a time.** The default `features.aggregation: official` uses Realtor.com's own medians. `official_state_price` and `official_us_price` are targets, never model inputs. The US price is forecast from its own history, not averaged from states. `listing_weighted` and `mean` remain only so older forecasts and models are scored on the prices they were built on, so don't remove them.
 
@@ -79,7 +81,7 @@ Don't run these unless asked: `train`, `backtest`, `tune` (slow; want a GPU), `i
 
 ## Keep in sync
 - **Config:** a new key goes in both `configs/default.yaml` and its dataclass in `config.py`; unknown keys raise an error. A new section also goes in `_SECTIONS`.
-- **Pinned versions:** `requirements.txt`, `requirements-publish.txt` and `dashboard/requirements.txt`. PyTorch is also pinned in `Dockerfile`, `airflow/Dockerfile` and `ci.yml`; ruff is also pinned in `ci.yml`. The Prometheus and Alertmanager images are pinned in `docker-compose.yml` and `ci.yml`.
+- **Pinned versions:** `requirements.txt`, `requirements-publish.txt` and `dashboard/requirements.txt`. Packages only used by experiments go in `experiments/requirements.txt`. PyTorch is also pinned in `Dockerfile`, `airflow/Dockerfile` and `ci.yml`; ruff is also pinned in `ci.yml`. The Prometheus and Alertmanager images are pinned in `docker-compose.yml` and `ci.yml`.
 - **Airflow DAG:** `ci.yml` asserts the exact tasks, edges and parameters.
 - **README:** update it when commands, checks, endpoints, settings or structure change.
 

@@ -38,7 +38,8 @@ US_Housing_Forecast/
 ├── published/                        # Files the live dashboard reads, committed by the monthly job
 │   ├── forecasts/                    # State and national forecasts, price history, metadata
 │   ├── accuracy/                     # Past forecasts scored against actual prices
-│   └── validation/                   # Data validation reports
+│   ├── validation/                   # Data validation reports
+│   └── shadow/                       # Two methods on trial, compared with the published forecast
 ├── src/housing_forecast/             # Forecast pipeline (importable package + CLI)
 │   ├── cli.py, __main__.py           # `housing-forecast <command>` / `python -m housing_forecast`
 │   ├── config.py                     # Typed YAML config with --set overrides
@@ -55,6 +56,7 @@ US_Housing_Forecast/
 │   ├── artifacts.py, provenance.py   # Model loading; model file layout and model cards
 │   ├── tracking.py                   # MLflow wrapper
 │   └── api/                          # FastAPI service (routes, security, observability, Airflow client)
+├── experiments/                      # New forecasting methods, scored against the published one
 ├── tests/                            # pytest suite (unit, API, dashboard, end-to-end smoke tests)
 ├── configs/default.yaml              # All paths, data sources, and hyperparameters
 ├── models/
@@ -103,7 +105,7 @@ Average error (MAPE) for state prices 1–12 months ahead, on test years the TFT
 | 2026-02 | **1.7%** | 2.1% | 3.7% | 4.3% |
 
 - **Published method:** replayed monthly from 2023-11 to 2026-10 it averages 2.0% error for states, against 2.4% for "same month last year", and is better at all 36 dates. For the US price it averages 0.9%, against 1.1%. Its range held 95% of actual state prices and 89% of US prices (target: at least 80%), so it is on the cautious side. State errors were about 3.5 times larger in the 2021–2022 boom.
-- **TFT:** `pytorch-forecasting`, trained at the state level with a 36-month encoder and 12-month forecast horizon. Metrics are computed in dollars after the `log1p` target transform is reversed. It currently loses to every baseline, so it is not published.
+- **TFT:** `pytorch-forecasting`, trained at the state level with a 36-month encoder and 12-month forecast horizon. Metrics are computed in dollars after the `log1p` target transform is reversed. It currently loses to every baseline, so it is not published. Its settings were tuned on months that overlap these test years, so its scores are, if anything, flattering.
 - **Interpretability:** Encoder/decoder variable importance and temporal attention are plotted via `interpret_output` / `plot_interpretation`, plus prediction-vs-actual charts by variable.
 - **Forecasts produced:**
   1. **National** — Realtor.com's US median listing price, forecast from its own history.
@@ -140,9 +142,9 @@ cd US_Housing_Forecast
 
 ### Create environment
 ```bash
-python -m venv venv
-# source venv/bin/activate  # Linux/macOS
-venv\Scripts\activate  # Windows
+python -m venv .venv
+# source .venv/bin/activate  # Linux/macOS
+.venv\Scripts\activate  # Windows
 ```
 
 ### Install dependencies
@@ -242,7 +244,7 @@ On promotion, the previous champion is copied to `models/archive/<timestamp>/`. 
 Every `train` creates an MLflow run (experiment `us-housing-tft`) containing:
 - **Parameters:** the full config, plus the data hash, row count, date range and state count.
 - **Tags:** git commit and whether the working tree had uncommitted changes; after `promote`, `promoted` and `promotion_reason`.
-- **Metrics:** per-epoch `train_loss_epoch`/`val_loss`, `best_val_loss`, and the hold-out MASE/MAE/RMSE/MAPE for the TFT and both baselines (`holdout_*`).
+- **Metrics:** per-epoch `train_loss_epoch`/`val_loss`, `best_val_loss`, and the hold-out MASE/MAE/RMSE/MAPE for the TFT and the baselines (`holdout_*`).
 - **Artifacts:** `model/` (checkpoint, feature spec, model card), `evaluation/` (promotion report), and `forecasts/<YYYY-MM>/` (added by each `predict` run with this model).
 
 Browse and compare runs:
@@ -250,6 +252,9 @@ Browse and compare runs:
 mlflow ui --backend-store-uri sqlite:///mlflow.db   # then open http://localhost:5000
 ```
 Tracking is stored locally in `mlflow.db` + `mlruns/`. To use a shared server, set `MLFLOW_TRACKING_URI` (or `tracking.tracking_uri`). To turn tracking off, use `--set tracking.enabled=false`; the pipeline works the same, but nothing is logged to MLflow.
+
+### Experiments
+[`experiments/`](experiments/README.md) scores new forecasting methods, such as LightGBM, against the published one at the same past dates. It holds the results so far and the steps from experiment to published. The two most promising methods also run in **shadow**: the monthly job saves their forecasts to `published/shadow/` and scores them as actual prices arrive. The dashboard compares them with the published forecast, which stays the main one.
 
 ### Tests
 ```bash
@@ -259,8 +264,8 @@ pytest -m "not slow" # skip the smoke tests
 
 ### Continuous integration
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and on pull requests into `main`:
-1. **lint:** `ruff check src tests dashboard airflow`
-2. **test:** installs CPU PyTorch plus `requirements.txt`, then runs the unit tests and the end-to-end smoke tests: train → promote → predict with MLflow tracking, the API, and the dashboard (rendered with Streamlit's `AppTest` against a live API).
+1. **lint:** `ruff check src tests dashboard airflow experiments`
+2. **test:** installs CPU PyTorch plus `requirements.txt` and `experiments/requirements.txt`, then runs the unit tests and the end-to-end smoke tests: train → promote → predict with MLflow tracking, the API, and the dashboard (rendered with Streamlit's `AppTest` against a live API).
 3. **docker:** builds the image, then starts the API server inside it read-only and checks `/v1/health`, `/metrics` and `/v1/ready`. This catches missing runtime dependencies.
 4. **dashboard:** builds the dashboard image and waits for its health check.
 5. **monitoring-config:** validates the Prometheus config and alert rules (`promtool`), the rendered Alertmanager config with and without email (`amtool`), and the Grafana dashboard JSON.
@@ -274,7 +279,7 @@ This is how the [public site](https://ushousingforecast-rvkmkjaxaztft9odrqgu4i.s
 
 **First-time setup (already done for the live site):** merge to `main`, sign in at [share.streamlit.io](https://share.streamlit.io) with GitHub, and create an app with repository `Mdurost/US_Housing_Forecast`, branch `main`, file `dashboard/app.py`, and Python 3.13 under *Advanced settings*.
 
-**When something goes wrong:** a failed run publishes nothing, so the site keeps the last good forecast. Once an update is overdue (after the 20th), the dashboard tells visitors. The job also fails on purpose when the month's data still isn't out by the 20th, or when published forecasts turn out worse than the `accuracy:` thresholds. GitHub emails about failed runs if *Settings → Notifications → Actions* is on for your account.
+**When something goes wrong:** a failed run publishes nothing, so the site keeps the last good forecast. Once an update is overdue (after the 20th), the dashboard tells visitors. The job also fails on purpose, after publishing, when the month's data still isn't out by the 20th, when published forecasts turn out worse than the `accuracy:` thresholds, or when the shadow forecasts fail. GitHub emails about failed runs if *Settings → Notifications → Actions* is on for your account.
 
 **After merging a change to both the code and the format of `published/`:** reboot the app at [share.streamlit.io](https://share.streamlit.io) (⋮ → *Reboot*). It can keep running the old code on the new files. If the old code doesn't recognise the new US price measure, the dashboard shows an error instead of a chart that mixes two measures.
 
@@ -318,6 +323,7 @@ All services share `data/`, `models/`, `outputs/` and `mlruns/` from the host (o
 | `GET /v1/forecasts` | — | Available forecast months |
 | `GET /v1/forecasts/{month}/national` | — | National forecast; `{month}` is `YYYY-MM` or `latest` |
 | `GET /v1/forecasts/{month}/states?state=ca&state=tx` | — | State forecasts, optionally filtered |
+| `GET /v1/forecasts/{month}/comparison` | — | Methods on trial beside the published forecast, and each one's past errors. Only for months with shadow forecasts, which the Docker setup doesn't make |
 | `GET /v1/history/{month}/national?months=60` | — | Actual national prices the forecast was built from |
 | `GET /v1/history/{month}/states?state=ca&months=60` | — | Actual state prices the forecast was built from |
 | `GET /v1/model` | — | Champion model card (data hash, git commit, holdout metrics, MLflow run) |
@@ -370,13 +376,13 @@ Alert rules ([`monitoring/prometheus/alerts.yml`](monitoring/prometheus/alerts.y
 | `HousingForecastApiSlow` | p95 latency is above 1 s for 10 minutes |
 | `HousingForecastApiRateLimiting` | more than 1 request/s is rejected for 15 minutes |
 | `HousingForecastStale` | the latest forecast is more than 40 days old (a monthly run was missed) |
-| `HousingForecastNoChampionModel` | no production model exists |
+| `HousingForecastNoChampionModel` | no TFT model exists (the statistical forecast is still published) |
 | `HousingForecastDataValidationFailed` | the latest data validation failed |
 | `HousingForecastAccuracyDegraded` | realized accuracy breached its thresholds |
 
 ### Dashboard
 A public, read-only [Streamlit](https://streamlit.io) app for first-time home buyers, live at **<https://ushousingforecast-rvkmkjaxaztft9odrqgu4i.streamlit.app/>**. It reads the files in `published/`, or the API when `HOUSING_FORECAST_API_URL` is set, so it needs no PyTorch and no secrets. Pages:
-- **Overview:** typical US listing price today vs. in 12 months, an 80% likely range, a plain-language summary, a history-plus-forecast chart, a single-state lookup, a US map of expected changes by state, and the biggest expected increases and decreases.
+- **Overview:** typical US listing price today vs. in 12 months, an 80% likely range, a plain-language summary, a history-plus-forecast chart, a single-state lookup, a comparison with two methods on trial, a US map of expected changes by state, and the biggest expected increases and decreases.
 - **Compare states:** choose up to 8 states to compare on one chart; per-state charts with ranges; a table of all states; CSV download.
 - **Model & data quality:** model version and holdout accuracy, how accurate past forecasts have been (average error by months ahead, range coverage, bias), and the latest data checks.
 - **About:** method, how to read the range, limitations and disclaimer.
@@ -455,6 +461,7 @@ TFT was chosen because it natively handles multiple series (states), static and 
 - `QuantileLoss` (quantiles 0.02–0.98) with the **Ranger** optimizer and `reduce_on_plateau_patience=4`.
 - Early stopping on `val_loss` (patience 10, `min_delta=1e-4`); `ModelCheckpoint` keeps only the best epoch.
 - Hyperparameters were selected with Optuna (`TPESampler`, `HyperbandPruner`, 40 epochs/trial, up to 100 trials / 6 h) seeded by a Lightning learning-rate finder. Study `tft_housing_v2` is persisted in `data/studies/tft_optuna.db`; the location is defined once via `OPTUNA_STORAGE` in the seed cell and shared by the tuning and review cells.
+- That study compared settings on the newest 12 months at the time, which overlap the test years above. `housing-forecast tune` now hides every month that `train` and `backtest` score (the newest 21 by default) and compares settings on the 12 months before them. It starts a new study, `tft_housing_v3`, and refuses to resume one that used different months. Until the TFT is re-tuned, its settings are still the old ones.
 - Random seeds fixed to `1` across Python, NumPy, PyTorch, and Lightning.
 
 ## Configuration / Parameters

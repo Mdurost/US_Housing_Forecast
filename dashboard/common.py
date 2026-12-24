@@ -15,7 +15,6 @@ HISTORY_MONTHS = 60
 HISTORY_OPTIONS = {"2 years": 24, "5 years": 60, "All (since 2018)": 600}
 DEFAULT_STATES = ["ca", "tx", "fl"]
 
-
 # A month's data is normally out, and the forecast updated, by this day of the following month.
 UPDATE_DUE_DAY = 20
 
@@ -101,6 +100,16 @@ def fetch_history(method: str, tag: str):
         return None
 
 
+def fetch_comparison(tag: str):
+    """Other methods' forecasts and past errors, or None when they weren't saved with this forecast."""
+    from dashboard.api_client import NotAvailable
+
+    try:
+        return fetch("comparison", tag)
+    except NotAvailable:
+        return None
+
+
 def missing_history_note() -> None:
     st.caption("ℹ️ Actual price history wasn't saved with this forecast month, so only the forecast is charted. "
                "It is added automatically on the next pipeline run.")
@@ -144,3 +153,4 @@ def range_note(method: dict) -> str:
 
 MONEY = st.column_config.NumberColumn(format="$%,.0f")
 PERCENT_CHANGE = st.column_config.NumberColumn(format="%+.1f%%")
+PERCENT = st.column_config.NumberColumn(format="%.1f%%")

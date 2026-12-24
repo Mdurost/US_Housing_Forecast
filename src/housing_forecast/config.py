@@ -101,7 +101,7 @@ class TrainerConfig:
 
 @dataclass
 class TuningConfig:
-    study_name: str = "tft_housing_v2"
+    study_name: str = "tft_housing_v3"
     storage: str = "sqlite:///data/studies/tft_optuna.db"
     trial_dir: Path = Path("data/studies/optuna_trials")
     n_trials: int = 100

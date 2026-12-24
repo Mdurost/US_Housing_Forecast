@@ -105,8 +105,12 @@ def predict_windows(
     return windows.dropna(subset=["actual"]).reset_index(drop=True)
 
 
-def add_baselines(windows: pd.DataFrame, frame: pd.DataFrame, target: str) -> pd.DataFrame:
-    """Add ``persistence`` (last value), ``seasonal`` (same month last year) and ``level_season`` forecasts."""
+def add_baselines(windows: pd.DataFrame, frame: pd.DataFrame, target: str, config: Config) -> pd.DataFrame:
+    """Add ``persistence`` (last value), ``seasonal`` (same month last year) and ``level_season`` forecasts.
+
+    ``level_season`` uses the published method's settings, so a model is compared with what it would replace.
+    """
+    s = config.statistical
     history = frame.set_index(["state", "time_idx"])[target]
     out = windows.copy()
 
@@ -117,7 +121,9 @@ def add_baselines(windows: pd.DataFrame, frame: pd.DataFrame, target: str) -> pd
     out["seasonal"] = lookup(out["time_idx"] - SEASON_LENGTH)
     prices = np.log(frame.pivot(index="time_idx", columns="state", values=target).sort_index().ffill())
     forecasts = {
-        origin: level_plus_season(prices.loc[:origin].to_numpy(), int(out["horizon"].max()))
+        origin: level_plus_season(
+            prices.loc[:origin].to_numpy(), int(out["horizon"].max()), s.level_months, s.seasonal_shrinkage
+        )
         for origin in out["origin_idx"].unique()
     }
     columns = prices.columns.get_indexer(out["state"])
@@ -190,5 +196,5 @@ def evaluate(
     first = last - config.dataset.max_prediction_length + 1
     windows = predict_windows(model, frame, first, last, config, origins=[first - 1])
     return window_metrics(
-        add_baselines(windows, frame, target), seasonal_scales(frame, target, first), calibration
+        add_baselines(windows, frame, target, config), seasonal_scales(frame, target, first), calibration
     )

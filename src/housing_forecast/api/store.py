@@ -33,6 +33,7 @@ class ForecastStore:
         self.evaluation_dir = config.resolve(config.paths.output_dir) / "evaluation"
         self.validation_dir = config.resolve(config.paths.output_dir) / "validation"
         self.accuracy_dir = config.resolve(config.paths.output_dir) / "accuracy"
+        self.shadow_dir = config.resolve(config.paths.output_dir) / "shadow"
         self._cache: dict[Path, tuple[float, Any]] = {}
         self._lock = threading.Lock()
 
@@ -114,6 +115,14 @@ class ForecastStore:
             "date": frame["date"], "value": frame["median_listing_price"] * weights, "weight": weights
         }).groupby("date").sum()
         return (totals["value"] / totals["weight"]).rename("median_listing_price").reset_index()
+
+    def comparison(self, tag: str) -> pd.DataFrame:
+        """Forecasts by other methods made in the same month (optional), with the US as state ``us``."""
+        return self._frame(self.shadow_dir / f"shadow_forecast_{tag}.csv")
+
+    def comparison_tests(self, tag: str) -> pd.DataFrame:
+        """Average % error of those methods and the published one at past forecast dates, by market period."""
+        return self._cached(self.shadow_dir / f"shadow_backtest_{tag}.csv", pd.read_csv)
 
     def method(self, tag: str) -> dict[str, Any]:
         """How a forecast was made and tested; empty for forecasts saved before this was recorded."""
