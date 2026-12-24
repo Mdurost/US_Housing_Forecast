@@ -107,6 +107,8 @@ def missing_history_note() -> None:
 
 
 def national_label(method: dict) -> str:
+    if method.get("national_weighting") == "official":
+        return "US figure = Realtor.com's national median"
     if method.get("national_weighting") == "listings":
         return "US figure = states weighted by their number of active listings"
     return "US figure = simple average of the 50 states + DC"

@@ -15,7 +15,8 @@ This project forecasts the median listing price 12 months ahead for every U.S. s
 
 ## Data sources
 - **Housing Data (Realtor.com Research):**
-  - Inventory Core Metrics – County History
+  - Inventory Core Metrics – Country and State History (the US and state prices that are forecast)
+  - Inventory Core Metrics – County History (inputs for the TFT)
   - Inventory Hotness Metrics – County History
   - https://www.realtor.com/research/data/
 - **Economic Indicators:**
@@ -91,21 +92,21 @@ Created locally when you run the pipeline or notebooks, and git-ignored:
 ```
 
 ## Results
-Average error (MAPE) for state prices 1–12 months ahead, on test years the TFT never saw. Each row covers 3,978 forecasts. These were measured when state prices still down-weighted counties Realtor.com flags as low quality; that rule made state prices jump and has since been removed, so the errors below are not comparable with the current ones under the table:
+Average error (MAPE) for state prices 1–12 months ahead, on test years the TFT never saw. Each row covers 3,978 forecasts:
 
 | Data through | **Level + season (published)** | Same month last year | No change | TFT |
 |---|---|---|---|---|
-| 2026-10 | **2.7%** | 3.2% | 3.5% | 4.3% |
-| 2026-07 | **2.7%** | 3.4% | 3.7% | 5.2% |
-| 2026-04 | **2.6%** | 3.5% | 4.1% | 5.9% |
-| 2026-01 | **2.7%** | 3.6% | 4.4% | 6.0% |
+| 2026-11 | **1.9%** | 2.2% | 3.0% | 3.5% |
+| 2026-08 | **1.8%** | 2.1% | 3.0% | 3.8% |
+| 2026-05 | **1.7%** | 2.1% | 3.5% | 3.7% |
+| 2026-02 | **1.7%** | 2.1% | 3.7% | 4.3% |
 
-- **Published method:** replayed monthly from 2023-11 to 2026-10 it averages 2.2% error, against 2.8% for "same month last year", and is better at all 36 dates. Its range held 95% of actual state prices (target: at least 80%), so it is on the cautious side. Errors were about three times larger in the 2021–2022 boom.
+- **Published method:** replayed monthly from 2023-11 to 2026-10 it averages 2.0% error for states, against 2.4% for "same month last year", and is better at all 36 dates. For the US price it averages 0.9%, against 1.1%. Its range held 95% of actual state prices and 89% of US prices (target: at least 80%), so it is on the cautious side. State errors were about 3.5 times larger in the 2021–2022 boom.
 - **TFT:** `pytorch-forecasting`, trained at the state level with a 36-month encoder and 12-month forecast horizon. Metrics are computed in dollars after the `log1p` target transform is reversed. It currently loses to every baseline, so it is not published.
 - **Interpretability:** Encoder/decoder variable importance and temporal attention are plotted via `interpret_output` / `plot_interpretation`, plus prediction-vs-actual charts by variable.
 - **Forecasts produced:**
-  1. **National** — state forecasts weighted by each state's active listings.
-  2. **State** — one forecast per state with a likely range.
+  1. **National** — Realtor.com's US median listing price, forecast from its own history.
+  2. **State** — Realtor.com's median for each state, with a likely range.
 
 ## Tech Stack
 - Python, PyTorch, Lightning, pytorch-forecasting, pytorch-optimizer (Ranger)
@@ -173,7 +174,7 @@ housing-forecast run --skip-ingest   # validate the existing processed dataset i
 `python -m housing_forecast ...` is equivalent. Useful options:
 - `--config path/to/config.yaml` to use another config file.
 - `--set key.path=value` (repeatable) to override any config value, e.g. `--set trainer.max_epochs=5 --set trainer.accelerator=cpu`.
-- `ingest --from-snapshot data/raw/2026-11-11` rebuilds the dataset from a saved snapshot without downloading.
+- `ingest --from-snapshot data/raw/2026-12-23` rebuilds the dataset from a saved snapshot without downloading. Snapshots from before 2026-12-23 lack the official prices and also need `--set features.aggregation=listing_weighted`.
 - `ingest --no-validate` saves the dataset even if validation fails (emergency use only).
 - `evaluate --candidate` scores the candidate instead of the champion.
 - `promote --force` (or `run --force`) promotes even when the gate rejects the candidate.
@@ -182,6 +183,13 @@ housing-forecast run --skip-ingest   # validate the existing processed dataset i
 `validate` and `accuracy` exit with code **2** when a blocking check fails. In Airflow that fails the task and sends the alert email.
 
 `train` saves a `feature_spec.json` next to the checkpoint. It records the correlated columns that were dropped, the imputation medians, the missingness indicators, and the `time_idx` origin. `evaluate` and `predict` apply that same spec to new data, so inference always matches training. Checkpoints created by the notebooks have no spec, so the spec is refit and checked against the feature list stored in the checkpoint.
+
+### Which prices are forecast
+The published prices are Realtor.com's own US and state medians (`features.aggregation: official`). `ingest` adds them to the processed dataset as `official_us_price` and `official_state_price`; they are the target, never a model input.
+
+Earlier forecasts averaged county medians instead. An average of medians isn't a median: it put the US price about 11% too high and some states much further off. Those definitions (`listing_weighted`, `mean`) remain so that older forecasts and models are scored against the prices they were built on. The unweighted average in `TFT.ipynb` is exploratory and shouldn't be read as the US price.
+
+If the TFT is ever published, its US figure is the listing-weighted average of its state forecasts, rescaled to start from the official US price.
 
 ### Which forecast is published
 `predict` publishes the statistical forecast unless the TFT champion has passed the promotion gate below.
@@ -204,7 +212,8 @@ housing-forecast run --skip-ingest   # validate the existing processed dataset i
 | `latest_month_row_count` | error | rows drop at most 20% vs the previous month |
 | `critical_columns_populated` | error | core Realtor.com columns at most 20% missing in the latest month |
 | `target_in_range` | error | at most 1% of latest-month prices outside $10k–$50M |
-| `state_price_changes` | warning | state mean price moves more than 30% month-over-month |
+| `official_prices_present` | error | Realtor.com's price exists for every state in the newest month, and for the US in every month |
+| `state_price_changes` | warning | state price moves more than 30% month-over-month |
 | `missingness_increase` | warning | a column's missing fraction rises more than 25 points month-over-month |
 | `new_data_since_champion` | warning | the newest month is later than the champion's training data |
 
@@ -325,7 +334,7 @@ Invoke-RestMethod "http://localhost:8000/v1/pipeline/runs/$([uri]::EscapeDataStr
 ```
 - **Security:** the trigger endpoints only accept these true/false options, so callers can't pass shell commands or config overrides. Deployment-level CLI options go in `HOUSING_FORECAST_CLI_ARGS` in `.env`. Without `HOUSING_FORECAST_API_KEY`, the pipeline endpoints return 503.
 - **Running the API without Docker:** `housing-forecast serve --port 8000` reads forecasts from the local `outputs/`. Set `AIRFLOW_API_URL`, `AIRFLOW_USERNAME` and `AIRFLOW_PASSWORD` to enable pipeline control. Add `--log-format text` for readable local logs.
-- **Forecast files:** each `predict` run also writes `outputs/forecasts/forecast_metadata_<YYYY-MM>.json` (which model produced the forecast) and `state_history_<YYYY-MM>.csv` (the actual prices behind the `/v1/history` endpoints and the dashboard charts).
+- **Forecast files:** each `predict` run also writes `outputs/forecasts/forecast_metadata_<YYYY-MM>.json` (which model produced the forecast), and `state_history_<YYYY-MM>.csv` and `national_history_<YYYY-MM>.csv` (the actual prices behind the `/v1/history` endpoints and the dashboard charts).
 
 ### API hardening
 | Feature | Behaviour | Setting (`.env`) |

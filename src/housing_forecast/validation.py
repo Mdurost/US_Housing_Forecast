@@ -11,13 +11,14 @@ from typing import Any
 
 import pandas as pd
 
-from housing_forecast.clean import drop_lag_columns
-from housing_forecast.config import Config
+from housing_forecast.clean import STATE_PRICE, US_PRICE, drop_lag_columns
+from housing_forecast.config import OFFICIAL, Config
 from housing_forecast.features import (
     FeatureSpec,
     prepare_county_frame,
     sanitize_column_names,
     target_cleaning_mask,
+    target_rules,
 )
 from housing_forecast.provenance import ModelArtifacts, is_publishable, load_card, utc_now
 
@@ -169,10 +170,15 @@ def validate_panel(df: pd.DataFrame, config: Config, today: dt.date | None = Non
     )
     report.add("target_present", ERROR, len(values) > 0, f"{len(values):,} non-null {target} values", len(values))
 
-    if len(previous_rows):
+    published = target
+    if config.features.aggregation == OFFICIAL:
+        published = STATE_PRICE
+        _check_official_prices(df.assign(date=dates), latest, config, report)
+
+    if len(previous_rows) and published in df:
         state_means = (
             df.assign(_date=dates)[lambda f: f["_date"].isin([previous_month, latest])]
-            .groupby(["state", "_date"])[target].mean().unstack("_date")
+            .groupby(["state", "_date"])[published].mean().unstack("_date")
         )
         if previous_month in state_means and latest in state_means:
             change = (state_means[latest] / state_means[previous_month] - 1).dropna()
@@ -184,6 +190,7 @@ def validate_panel(df: pd.DataFrame, config: Config, today: dt.date | None = Non
                 jumps.round(4).to_dict(),
             )
 
+    if len(previous_rows):
         feature_columns = [c for c in df.columns if c not in ("date", "county_fips", "state", "city")]
         increase = (latest_rows[feature_columns].isna().mean() - previous_rows[feature_columns].isna().mean())
         jumped = increase[increase > v.warn_missing_increase]
@@ -207,9 +214,30 @@ def validate_panel(df: pd.DataFrame, config: Config, today: dt.date | None = Non
     return report
 
 
+def _check_official_prices(
+    df: pd.DataFrame, latest: pd.Timestamp, config: Config, report: ValidationReport
+) -> None:
+    """The published prices: every state in the newest month, and the US in every month."""
+    absent = [c for c in (STATE_PRICE, US_PRICE) if c not in df.columns]
+    if absent:
+        report.add("official_prices_present", ERROR, False, f"missing {absent}; run ingest again", absent)
+        return
+    used = df[df["date"] >= pd.Timestamp(config.features.min_date)]
+    newest = used[used["date"] == latest].groupby("state")[STATE_PRICE].first()
+    states = newest.index[newest.isna()].tolist()
+    us = used.groupby("date")[US_PRICE].first()
+    months = [f"{d:%Y-%m}" for d in us.index[us.isna()]]
+    problems = [f"no {latest:%Y-%m} price for states {states}"] if states else []
+    problems += [f"no US price for {months}"] if months else []
+    report.add(
+        "official_prices_present", ERROR, not problems,
+        "; ".join(problems) or f"US and {len(newest)} states have a {latest:%Y-%m} price", states + months,
+    )
+
+
 def _check_target_cleaning(df: pd.DataFrame, config: Config, report: ValidationReport) -> None:
     """Share of county-month prices the target cleaning rules discard, across all history."""
-    rules = config.features.target_cleaning
+    rules = target_rules(config)
     if not rules:
         return
     county = prepare_county_frame(df.reset_index(drop=True), config, None)

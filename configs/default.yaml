@@ -22,6 +22,8 @@ paths:
 
 sources:
   realtor_core: https://econdata.s3-us-west-2.amazonaws.com/Reports/Core/RDC_Inventory_Core_Metrics_County_History.csv
+  realtor_state: https://econdata.s3-us-west-2.amazonaws.com/Reports/Core/RDC_Inventory_Core_Metrics_State_History.csv
+  realtor_country: https://econdata.s3-us-west-2.amazonaws.com/Reports/Core/RDC_Inventory_Core_Metrics_Country_History.csv
   realtor_hotness: https://econdata.s3-us-west-2.amazonaws.com/Reports/Hotness/RDC_Inventory_Hotness_Metrics_County_History.csv
   mortgage_rates: https://www.freddiemac.com/pmms/docs/historicalweeklydata.xlsx
   fred_unemployment: https://fred.stlouisfed.org/graph/fredgraph.csv?id=UNRATE
@@ -54,10 +56,12 @@ features:
   missing_indicator_threshold: 0.01
   identifier_columns: [county_fips, city, county_name, cbsa_code, cbsa_title]
   excluded_unknown_reals: [year, time_idx, quality_flag, cbsa_code]
-  # State price = county medians weighted by active listings ("mean" = every county counts equally).
-  aggregation: listing_weighted
+  # State price: "official" = Realtor.com's own state medians (the US price is then its US median).
+  # Older definitions averaged county medians, which isn't a true median and overstated prices:
+  # "listing_weighted" = weighted by active listings, "mean" = every county counts equally.
+  aggregation: official
   weight_column: active_listing_count
-  # County prices treated as missing when building the state price (null disables cleaning).
+  # Only for the county averages: prices treated as missing (null disables cleaning).
   # Don't down-weight rows by Realtor.com's quality flag (quality_flag_weight, kept for older models):
   # flags come and go monthly, so the county mix shifts and looks like a price change.
   target_cleaning:
@@ -113,6 +117,7 @@ tuning:
 forecast:
   quantiles_to_report: [0.1, 0.5, 0.9]
   interval_coverage: 0.8
+  # How states are averaged into a US price when it can't be taken from Realtor.com's own US median.
   national_weighting: listings   # listings | equal
 
 tracking:

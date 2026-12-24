@@ -362,7 +362,7 @@ def create_app(
 
     @router.get("/forecasts/{tag}/national", response_model=ForecastResponse, tags=["forecasts"])
     def national_forecast(tag: TagPath) -> ForecastResponse:
-        """National forecast (weighting in ``method``). ``tag`` is YYYY-MM or ``latest``."""
+        """National forecast (basis in ``method.national_weighting``). ``tag`` is YYYY-MM or ``latest``."""
         tag = tag_or_404(tag)
         try:
             frame = store.national(tag)
@@ -406,7 +406,7 @@ def create_app(
         tag: TagPath,
         months: Annotated[int, Query(ge=1, le=600, description="Most recent N months")] = 60,
     ) -> HistoryResponse:
-        """Observed national series, weighting states exactly like the national forecast."""
+        """Observed national prices the forecast was built from."""
         tag = tag_or_404(tag)
         try:
             national = store.national_history(tag, months)

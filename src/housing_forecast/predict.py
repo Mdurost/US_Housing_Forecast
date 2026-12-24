@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
@@ -80,6 +81,23 @@ def assemble_forecast(
         return frame[[*keys, *values]].sort_values(keys).reset_index(drop=True)
 
     return Forecast(state=finish(state.copy(), False), national=finish(national, True), last_observed_date=last_date)
+
+
+def anchor_national(
+    result: Forecast, frame: pd.DataFrame, target: str, us_prices: pd.Series, config: Config
+) -> Forecast:
+    """Rescale the averaged-states forecast to start from the official US median.
+
+    The model only forecasts states, and an average of state medians sits above the US median.
+    """
+    last = int(frame["time_idx"].max())
+    weights = national_weights(frame, last, config.forecast.national_weighting)
+    prices = frame.loc[frame["time_idx"] == last].set_index("state")[target]
+    factor = float(us_prices.loc[result.last_observed_date]) * weights.sum() / float((prices * weights).sum())
+    values = result.national.columns.difference(["date"])
+    national = result.national.copy()
+    national[values] *= factor
+    return replace(result, national=national)
 
 
 def forecast(

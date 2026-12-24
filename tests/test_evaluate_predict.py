@@ -18,7 +18,8 @@ from housing_forecast.evaluate import (
     window_metrics,
 )
 from housing_forecast.features import fit_features
-from housing_forecast.predict import build_future_frame
+from housing_forecast.predict import anchor_national, build_future_frame
+from housing_forecast.tables import Forecast
 
 
 def test_forecast_metrics_respects_mask():
@@ -60,6 +61,15 @@ def test_baselines_scales_and_metrics(frame):
     assert tft["MASE"] == pytest.approx((1 / 12 + 1 / 12 + 2 / 24) / 3)
     assert tft["Coverage"] == pytest.approx(2 / 3, abs=1e-4)  # 125 is below the [130, 140] interval
     assert pd.isna(metrics.iloc[1]["Coverage"])
+
+
+def test_national_model_forecast_starts_from_the_official_us_price(config):
+    last = pd.Timestamp("2026-01-01")
+    frame = pd.DataFrame({"state": ["ca", "tx"], "time_idx": 5, "price": [800.0, 400.0], "listing_weight": [1.0, 3.0]})
+    national = pd.DataFrame({"date": [pd.Timestamp("2026-02-01")], "q10": [450.0], "median_forecast": [550.0], "q90": [600.0]})
+    result = anchor_national(Forecast(pd.DataFrame(), national, last), frame, "price", pd.Series({last: 400.0}), config)
+    # States average 500 and are forecast to rise 10%; so does the US price of 400.
+    assert result.national[["q10", "median_forecast", "q90"]].iloc[0].tolist() == pytest.approx([360, 440, 480])
 
 
 def test_national_windows_are_listing_weighted(frame):
