@@ -50,9 +50,10 @@ class FileForecastClient:
         frame = self._read("history", self._read("resolve_tag", tag), months)
         return frame[frame["state"].isin(states)] if states else frame
 
-    def comparison(self, tag: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    def comparison(self, tag: str) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
         tag = self._read("resolve_tag", tag)
-        return self._read("comparison", tag), self._read("comparison_tests", tag)
+        forecasts, tests = self._read("comparison", tag), self._read("comparison_tests", tag)
+        return forecasts, tests, self._read("comparison_methods", tag)
 
     def model(self) -> dict[str, Any]:
         card = self._store.champion_card()

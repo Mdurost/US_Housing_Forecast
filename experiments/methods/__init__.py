@@ -20,16 +20,18 @@ class Method:
     ``pooled`` methods learn from all series at once, so the US price is forecast together with the states.
     Pooled methods can ask for feature groups (see ``experiments.data``), passed as a third argument that
     is also cut off at the forecast date.
+    ``algorithm`` names the machine learning used (None = no training); the dashboard shows it.
     """
 
     label: str
     build: Callable[[Config], Callable[..., np.ndarray]]
     pooled: bool = False
     features: tuple[str, ...] = ()
+    algorithm: str | None = None
 
 
 def _light_gbm(label: str, *features: str) -> Method:
-    return Method(label, light_gbm.build, pooled=True, features=features)
+    return Method(label, light_gbm.build, pooled=True, features=features, algorithm="LightGBM")
 
 
 METHODS = {

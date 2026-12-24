@@ -8,28 +8,31 @@ The monthly job runs this with only requirements-publish.txt and experiments/req
 It writes to <output_dir>/shadow/:
     shadow_forecast_<YYYY-MM>.csv   each shadow method's forecast beside the published one
     shadow_backtest_<YYYY-MM>.csv   average % error of every method at past dates, by market period
+    shadow_methods_<YYYY-MM>.json   what each shadow forecast is averaged from, for the dashboard's labels
     shadow_scores.csv               average % error of both, on months that now have actual prices
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from experiments.data import US, load_features, load_prices
 from experiments.methods import METHODS
-from experiments.run import score
+from experiments.run import OWN_WEIGHT, score
 from housing_forecast.config import Config, load_config
 from housing_forecast.features import load_processed_data
 from housing_forecast.statistical import LEVEL_SEASON, _methods
 
 logger = logging.getLogger(__name__)
 
-# Each is averaged 50/50 with "level + season". The dashboard names them in METHOD_NAMES (dashboard/charts.py).
+# Each is averaged with "level + season" (OWN_WEIGHT). The dashboard names them in METHOD_NAMES (dashboard/charts.py).
 SHADOWED = ["fading_trend", "light_gbm_all"]
 BACKTEST_COLUMNS = ["period", "method", "dates", "state_error", "us_error"]
 SCORE_COLUMNS = ["method", "area", "months_ahead", "n", "shadow_error", "published_error"]
@@ -60,9 +63,22 @@ def shadow_forecast(raw: pd.DataFrame, prices: pd.DataFrame, config: Config) -> 
         forecast = method.build(config)
         extra = [load_features(raw, config, method.features)[0]] if method.features else []
         own = np.hstack([forecast(block, horizon, *extra) for block in ([log_prices] if method.pooled else apart)])
-        table = pd.DataFrame(np.exp((own + base) / 2), index=dates, columns=prices.columns.rename("state"))
+        averaged = np.exp(OWN_WEIGHT * own + (1 - OWN_WEIGHT) * base)
+        table = pd.DataFrame(averaged, index=dates, columns=prices.columns.rename("state"))
         parts.append(table.unstack().rename("forecast").reset_index().assign(method=f"{name}_average"))
     return pd.concat(parts, ignore_index=True)
+
+
+def recipes() -> dict[str, dict[str, Any]]:
+    """The forecasts averaged into each shadow method, with their weights and any machine learning used."""
+    out = {}
+    for name in SHADOWED:
+        method = METHODS[name]
+        own: dict[str, Any] = {"id": name, "weight": OWN_WEIGHT}
+        if method.algorithm:
+            own["algorithm"] = method.algorithm
+        out[f"{name}_average"] = {"parts": [{"id": LEVEL_SEASON, "weight": 1 - OWN_WEIGHT}, own]}
+    return out
 
 
 def score_shadow(directory: Path, prices: pd.DataFrame) -> pd.DataFrame:
@@ -104,6 +120,7 @@ def run_shadow(raw: pd.DataFrame, config: Config) -> pd.DataFrame:
 
     directory = output_dir / "shadow"
     directory.mkdir(parents=True, exist_ok=True)
+    (directory / f"shadow_methods_{tag}.json").write_text(json.dumps(recipes(), indent=2) + "\n", encoding="utf-8")
     columns = ["method", "state", "date", "forecast", "published_forecast"]
     table[columns].round({"forecast": 2, "published_forecast": 2}).to_csv(directory / f"shadow_forecast_{tag}.csv", index=False)
     backtest.round(2).to_csv(directory / f"shadow_backtest_{tag}.csv", index=False)

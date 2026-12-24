@@ -101,7 +101,7 @@ def fetch_history(method: str, tag: str):
 
 
 def fetch_comparison(tag: str):
-    """Other methods' forecasts and past errors, or None when they weren't saved with this forecast."""
+    """Other methods' forecasts, past errors and make-up, or None when they weren't saved with this forecast."""
     from dashboard.api_client import NotAvailable
 
     try:

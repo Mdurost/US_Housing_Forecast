@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -23,6 +25,10 @@ BAND_COLOR = "rgba(221, 107, 32, 0.18)"
 OTHER_COLORS = ["#6b46c1", "#2f855a", "#b83280"]
 # Methods run alongside the published one (experiments/shadow.py).
 METHOD_NAMES = {"fading_trend_average": "Recent growth, fading out", "light_gbm_all_average": "Machine learning"}
+# What machine-learning methods were made of in months saved before experiments/shadow.py recorded it.
+UNRECORDED_METHODS = {"light_gbm_all_average": {"parts": [
+    {"id": "level_season", "weight": 0.5}, {"id": "light_gbm_all", "weight": 0.5, "algorithm": "LightGBM"},
+]}}
 
 
 def state_name(code: str) -> str:
@@ -130,8 +136,27 @@ def method_name(method: str) -> str:
     return METHOD_NAMES.get(method, method.replace("_", " ").capitalize())
 
 
+def method_labels(others: pd.DataFrame, recipes: dict[str, Any], published_id: str) -> dict[str, str]:
+    """Names for the methods in ``others``. Machine-learning ones also say what they are averaged from.
+
+    ``recipes`` is what was saved with the forecast (empty for older months).
+    """
+    labels = {}
+    for method in others["method"].unique():
+        labels[method] = method_name(method)
+        parts = (recipes.get(method) or UNRECORDED_METHODS.get(method) or {}).get("parts") or []
+        if any(p.get("algorithm") for p in parts):
+            mix = [
+                f"{p['weight']:.0%} "
+                + (p.get("algorithm") or ("published" if p["id"] == published_id else method_name(p["id"]).lower()))
+                for p in parts
+            ]
+            labels[method] += f" ({' + '.join(mix)})"
+    return labels
+
+
 def methods_figure(
-    history: pd.DataFrame | None, published: pd.DataFrame, others: pd.DataFrame, title: str
+    history: pd.DataFrame | None, published: pd.DataFrame, others: pd.DataFrame, labels: dict[str, str], title: str
 ) -> go.Figure:
     """The published forecast with its range, plus a line for each other method (``others``: one area only).
 
@@ -148,15 +173,16 @@ def methods_figure(
             newest = history.sort_values("date").iloc[[-1]]
             dates, values = pd.concat([newest["date"], dates]), pd.concat([newest["median_listing_price"], values])
         fig.add_trace(go.Scatter(
-            x=dates, y=values, mode="lines", name=method_name(method), line={"color": color, "width": 2, "dash": "dot"},
-            hovertemplate="%{x|%b %Y}: $%{y:,.0f}<extra>" + method_name(method) + "</extra>",
+            x=dates, y=values, mode="lines", name=labels[method], line={"color": color, "width": 2, "dash": "dot"},
+            hovertemplate="%{x|%b %Y}: $%{y:,.0f}<extra>" + labels[method] + "</extra>",
         ))
     fig.update_layout(legend={"yanchor": "top", "y": -0.1})  # too many entries to fit beside the title
     return fig
 
 
 def methods_table(
-    published: pd.DataFrame, others: pd.DataFrame, tests: pd.DataFrame, published_id: str, area: str, current: float | None
+    published: pd.DataFrame, others: pd.DataFrame, tests: pd.DataFrame, labels: dict[str, str], published_id: str,
+    area: str, current: float | None,
 ) -> pd.DataFrame:
     """One row per method: its last forecast month, change from ``current``, and average past errors."""
     last = published["date"].max()
@@ -165,7 +191,7 @@ def methods_table(
     errors = tests.pivot(index="method", columns="period", values="us_error" if area == "us" else "state_error")
     return pd.DataFrame([
         {
-            "Method": "Published forecast" if method == published_id else method_name(method),
+            "Method": "Published forecast" if method == published_id else labels[method],
             "Forecast": value,
             "Change %": (value / current - 1) * 100 if current else None,
             "Error, last 3 years": errors["Recent"].get(method) if "Recent" in errors else None,

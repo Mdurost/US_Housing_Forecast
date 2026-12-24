@@ -31,9 +31,10 @@ python -m experiments.shadow    # after `housing-forecast predict`; about a minu
 The monthly job runs this for the methods in `SHADOWED` (`shadow.py`), each averaged with the published method, and commits the files to `published/shadow/`:
 - `shadow_forecast_<YYYY-MM>.csv`: the shadow forecast beside the one really published that month.
 - `shadow_backtest_<YYYY-MM>.csv`: average % error of every method at past dates, by market period.
+- `shadow_methods_<YYYY-MM>.json`: the forecasts averaged into each shadow method, their weights and any machine-learning algorithm. The dashboard's *Machine learning (50% published + 50% LightGBM)* label comes from this.
 - `shadow_scores.csv`: average % error of both on months that now have actual prices, overall and by months ahead.
 
-The first scores appear one month after the first shadow forecast, but judging the 12-month forecasts takes at least a year. Shadowed methods must run with only `requirements-publish.txt` and `experiments/requirements.txt` installed. To add one, list it in `SHADOWED` and give it a plain name in `METHOD_NAMES` (`dashboard/charts.py`).
+The first scores appear one month after the first shadow forecast, but judging the 12-month forecasts takes at least a year. Shadowed methods must run with only `requirements-publish.txt` and `experiments/requirements.txt` installed. To add one, list it in `SHADOWED` and give it a plain name in `METHOD_NAMES` (`dashboard/charts.py`). If it is trained, set `algorithm=` in `METHODS`.
 
 ## Results
 Average % error for states 1-12 months ahead (US in brackets). Data through 2026-11, using today's revised data. Boom = forecasts made 2020-12 to 2022-12 (25 dates), slowdown = 2023-01 to 2023-10 (10), recent = 2023-11 to 2026-10 (36). "Averaged" = 50/50 with the published method.

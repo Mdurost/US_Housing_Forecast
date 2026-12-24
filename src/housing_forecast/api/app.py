@@ -84,6 +84,9 @@ class ComparisonResponse(BaseModel):
     forecast_month: str = Field(description="Forecast these methods are compared with (YYYY-MM)")
     rows: list[dict[str, Any]] = Field(description="Forecasts by method, state (``us`` = national) and month")
     tests: list[dict[str, Any]] = Field(description="Average % error at past forecast dates, by method and period")
+    methods: dict[str, Any] = Field(
+        default_factory=dict, description="Forecasts averaged into each method and their weights (empty if not recorded)"
+    )
 
 
 class PipelineRunRequest(BaseModel):
@@ -398,7 +401,9 @@ def create_app(
             rows, tests = store.comparison(tag), store.comparison_tests(tag)
         except NotFound as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"No comparison saved with forecast {tag}.") from exc
-        return ComparisonResponse(forecast_month=tag, rows=_records(rows), tests=tests.to_dict("records"))
+        return ComparisonResponse(
+            forecast_month=tag, rows=_records(rows), tests=tests.to_dict("records"), methods=store.comparison_methods(tag)
+        )
 
     @router.get("/history/{tag}/states", response_model=HistoryResponse, tags=["forecasts"])
     def state_history(
