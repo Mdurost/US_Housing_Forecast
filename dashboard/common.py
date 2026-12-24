@@ -15,7 +15,6 @@ HISTORY_MONTHS = 60
 HISTORY_OPTIONS = {"2 years": 24, "5 years": 60, "All (since 2018)": 600}
 DEFAULT_STATES = ["ca", "tx", "fl"]
 
-
 # A month's data is normally out, and the forecast updated, by this day of the following month.
 UPDATE_DUE_DAY = 20
 

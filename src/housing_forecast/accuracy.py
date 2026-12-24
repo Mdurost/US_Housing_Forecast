@@ -68,13 +68,13 @@ def load_forecasts(forecast_dir: Path) -> pd.DataFrame:
             continue
         frame = pd.read_csv(path, parse_dates=["date"])
         frame["forecast_month"] = match.group(1)
-        metadata = forecast_dir / f"forecast_metadata_{match.group(1)}.json"
-        model = json.loads(metadata.read_text(encoding="utf-8")).get("model", {}) if metadata.is_file() else {}
-        metadata_json = json.loads(metadata.read_text(encoding="utf-8")) if metadata.is_file() else {}
-        frame["model_run_id"] = model.get("mlflow_run_id") or _statistical_id(metadata_json)
+        metadata_path = forecast_dir / f"forecast_metadata_{match.group(1)}.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.is_file() else {}
+        model = metadata.get("model", {})
+        frame["model_run_id"] = model.get("mlflow_run_id") or _statistical_id(metadata)
         frame["model_version"] = model.get("registered_version")
         # Forecasts must be scored against the target definition the model was trained on.
-        frame["target_key"] = json.dumps(metadata_json.get("target") or LEGACY_TARGET, sort_keys=True)
+        frame["target_key"] = json.dumps(metadata.get("target") or LEGACY_TARGET, sort_keys=True)
         frames.append(frame)
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 

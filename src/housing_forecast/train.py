@@ -119,7 +119,8 @@ def train_evaluation_model(
     calibration.window = windows["validation"]
 
     # One-shot score on the untouched test window.
-    test_windows = add_baselines(predict_windows(best, frame, test_first, test_last, config), frame, spec.target)
+    test_windows = predict_windows(best, frame, test_first, test_last, config)
+    test_windows = add_baselines(test_windows, frame, spec.target, config)
     metrics = window_metrics(test_windows, seasonal_scales(frame, spec.target, test_first), calibration)
     national_test = national_windows(test_windows, frame, weighting)
     calibration.test = {

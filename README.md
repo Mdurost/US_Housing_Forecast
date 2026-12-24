@@ -140,9 +140,9 @@ cd US_Housing_Forecast
 
 ### Create environment
 ```bash
-python -m venv venv
-# source venv/bin/activate  # Linux/macOS
-venv\Scripts\activate  # Windows
+python -m venv .venv
+# source .venv/bin/activate  # Linux/macOS
+.venv\Scripts\activate  # Windows
 ```
 
 ### Install dependencies
@@ -242,7 +242,7 @@ On promotion, the previous champion is copied to `models/archive/<timestamp>/`. 
 Every `train` creates an MLflow run (experiment `us-housing-tft`) containing:
 - **Parameters:** the full config, plus the data hash, row count, date range and state count.
 - **Tags:** git commit and whether the working tree had uncommitted changes; after `promote`, `promoted` and `promotion_reason`.
-- **Metrics:** per-epoch `train_loss_epoch`/`val_loss`, `best_val_loss`, and the hold-out MASE/MAE/RMSE/MAPE for the TFT and both baselines (`holdout_*`).
+- **Metrics:** per-epoch `train_loss_epoch`/`val_loss`, `best_val_loss`, and the hold-out MASE/MAE/RMSE/MAPE for the TFT and the baselines (`holdout_*`).
 - **Artifacts:** `model/` (checkpoint, feature spec, model card), `evaluation/` (promotion report), and `forecasts/<YYYY-MM>/` (added by each `predict` run with this model).
 
 Browse and compare runs:
@@ -370,7 +370,7 @@ Alert rules ([`monitoring/prometheus/alerts.yml`](monitoring/prometheus/alerts.y
 | `HousingForecastApiSlow` | p95 latency is above 1 s for 10 minutes |
 | `HousingForecastApiRateLimiting` | more than 1 request/s is rejected for 15 minutes |
 | `HousingForecastStale` | the latest forecast is more than 40 days old (a monthly run was missed) |
-| `HousingForecastNoChampionModel` | no production model exists |
+| `HousingForecastNoChampionModel` | no TFT model exists (the statistical forecast is still published) |
 | `HousingForecastDataValidationFailed` | the latest data validation failed |
 | `HousingForecastAccuracyDegraded` | realized accuracy breached its thresholds |
 

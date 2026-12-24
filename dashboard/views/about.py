@@ -22,9 +22,8 @@ are also scored once the real prices arrive. See *Model & data quality*.
 least about 80% of actual prices should fall inside. It is an estimate of uncertainty, not a guarantee.
 
 **Limitations.** This is a picture of what usually happens, so it cannot foresee turning points such as a sudden change
-in mortgage rates or a recession. Its errors were about 3.5 times larger during
-the 2021-2022 price boom. Listing
-prices differ from sale prices, and state figures hide large local differences. Use these forecasts as one input among
-many. **This is not financial advice.**
+in mortgage rates or a recession. Its errors were about 3.5 times larger during the 2021-2022 price boom. Listing prices
+differ from sale prices, and state figures hide large local differences. Use these forecasts as one input among many.
+**This is not financial advice.**
     """
 )

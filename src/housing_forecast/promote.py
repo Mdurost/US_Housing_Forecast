@@ -106,7 +106,7 @@ def evaluate_bundle(
             f"The newest {horizon} months overlap this model's training or validation data; "
             "it was evaluated on newer data than is available now."
         )
-    windows = add_baselines(predict_windows(model, frame, first, last, config), frame, spec.target)
+    windows = add_baselines(predict_windows(model, frame, first, last, config), frame, spec.target, config)
     metrics = window_metrics(windows, seasonal_scales(frame, spec.target, first), load_calibration(artifacts))
     dates = frame.drop_duplicates("time_idx").set_index("time_idx")["date"]
     window = {"first": f"{dates[first]:%Y-%m-%d}", "last": f"{dates[last]:%Y-%m-%d}", "n_forecasts": len(windows)}

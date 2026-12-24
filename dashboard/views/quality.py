@@ -8,7 +8,6 @@ st.title("Model & data quality")
 st.caption("How the forecasts are produced and how accurate they have been. Updated every monthly run.")
 
 
-
 def show_statistical_method(forecaster: dict, replay: dict, coverage: float | None) -> None:
     labels = {"level_season": "Recent price level + usual seasonal pattern", "seasonal_naive": "Same month last year",
               "persistence": "No change from today"}
