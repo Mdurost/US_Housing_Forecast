@@ -32,6 +32,7 @@ ingest.py -> clean.build_panel -> validation.py -> data/processed/...csv   (coun
 | Data source or merging | `sources:` in the config, `ingest.py`, `clean.py`, `validation.py` |
 | Price definition, model features | `features.py` (`aggregate_to_state`, `fit_features`, `FeatureSpec`) |
 | TFT training, scoring, promotion | `train.py`, `modeling.py`, `evaluate.py`, `calibration.py`, `backtest.py`, `promote.py` |
+| Try a new forecasting method | `experiments/` (see its README); never imported by `src/` |
 | CLI command | `cli.py` (`cmd_*` and `build_parser`) |
 | API endpoint | `api/app.py` (routes), `api/store.py` (file access) |
 | Dashboard | `dashboard/views/` (pages), `charts.py`, `common.py` (cached `fetch`, wording, formatting) |
@@ -41,7 +42,7 @@ ingest.py -> clean.build_panel -> validation.py -> data/processed/...csv   (coun
 ## Commands
 Use the virtual environment in `.venv` (Python 3.13). On Windows, from the repository root:
 ```powershell
-.\.venv\Scripts\python.exe -m ruff check src tests dashboard airflow
+.\.venv\Scripts\python.exe -m ruff check src tests dashboard airflow experiments
 .\.venv\Scripts\python.exe -m pytest -m "not slow" -q       # about 30 s on CPU
 .\.venv\Scripts\python.exe -m pytest -m slow -q             # end-to-end train -> promote -> predict, about 30 s
 .\.venv\Scripts\python.exe -m pytest tests/test_statistical.py -q
@@ -79,7 +80,7 @@ Don't run these unless asked: `train`, `backtest`, `tune` (slow; want a GPU), `i
 
 ## Keep in sync
 - **Config:** a new key goes in both `configs/default.yaml` and its dataclass in `config.py`; unknown keys raise an error. A new section also goes in `_SECTIONS`.
-- **Pinned versions:** `requirements.txt`, `requirements-publish.txt` and `dashboard/requirements.txt`. PyTorch is also pinned in `Dockerfile`, `airflow/Dockerfile` and `ci.yml`; ruff is also pinned in `ci.yml`. The Prometheus and Alertmanager images are pinned in `docker-compose.yml` and `ci.yml`.
+- **Pinned versions:** `requirements.txt`, `requirements-publish.txt` and `dashboard/requirements.txt`. Packages only used by experiments go in `experiments/requirements.txt`. PyTorch is also pinned in `Dockerfile`, `airflow/Dockerfile` and `ci.yml`; ruff is also pinned in `ci.yml`. The Prometheus and Alertmanager images are pinned in `docker-compose.yml` and `ci.yml`.
 - **Airflow DAG:** `ci.yml` asserts the exact tasks, edges and parameters.
 - **README:** update it when commands, checks, endpoints, settings or structure change.
 

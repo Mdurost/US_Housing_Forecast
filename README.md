@@ -55,6 +55,7 @@ US_Housing_Forecast/
 │   ├── artifacts.py, provenance.py   # Model loading; model file layout and model cards
 │   ├── tracking.py                   # MLflow wrapper
 │   └── api/                          # FastAPI service (routes, security, observability, Airflow client)
+├── experiments/                      # New forecasting methods, scored against the published one
 ├── tests/                            # pytest suite (unit, API, dashboard, end-to-end smoke tests)
 ├── configs/default.yaml              # All paths, data sources, and hyperparameters
 ├── models/
@@ -251,6 +252,9 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db   # then open http://localhost
 ```
 Tracking is stored locally in `mlflow.db` + `mlruns/`. To use a shared server, set `MLFLOW_TRACKING_URI` (or `tracking.tracking_uri`). To turn tracking off, use `--set tracking.enabled=false`; the pipeline works the same, but nothing is logged to MLflow.
 
+### Experiments
+[`experiments/`](experiments/README.md) scores new forecasting methods, such as LightGBM, against the published one at the same past dates. It holds the results so far and the steps from experiment to published.
+
 ### Tests
 ```bash
 pytest               # unit tests + end-to-end smoke tests on synthetic data
@@ -259,8 +263,8 @@ pytest -m "not slow" # skip the smoke tests
 
 ### Continuous integration
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and on pull requests into `main`:
-1. **lint:** `ruff check src tests dashboard airflow`
-2. **test:** installs CPU PyTorch plus `requirements.txt`, then runs the unit tests and the end-to-end smoke tests: train → promote → predict with MLflow tracking, the API, and the dashboard (rendered with Streamlit's `AppTest` against a live API).
+1. **lint:** `ruff check src tests dashboard airflow experiments`
+2. **test:** installs CPU PyTorch plus `requirements.txt` and `experiments/requirements.txt`, then runs the unit tests and the end-to-end smoke tests: train → promote → predict with MLflow tracking, the API, and the dashboard (rendered with Streamlit's `AppTest` against a live API).
 3. **docker:** builds the image, then starts the API server inside it read-only and checks `/v1/health`, `/metrics` and `/v1/ready`. This catches missing runtime dependencies.
 4. **dashboard:** builds the dashboard image and waits for its health check.
 5. **monitoring-config:** validates the Prometheus config and alert rules (`promtool`), the rendered Alertmanager config with and without email (`amtool`), and the Grafana dashboard JSON.

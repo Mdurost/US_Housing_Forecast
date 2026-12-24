@@ -1,0 +1,3 @@
+# Extra packages for experiments only. Never add these to requirements-publish.txt or dashboard/requirements.txt.
+#   pip install -r requirements.txt -r experiments/requirements.txt
+lightgbm==4.7.0
