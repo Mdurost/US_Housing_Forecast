@@ -275,6 +275,8 @@ This is how the [public site](https://ushousingforecast-rvkmkjaxaztft9odrqgu4i.s
 
 **When something goes wrong:** a failed run publishes nothing, so the site keeps the last good forecast. Once an update is overdue (after the 20th), the dashboard tells visitors. The job also fails on purpose when the month's data still isn't out by the 20th, or when published forecasts turn out worse than the `accuracy:` thresholds. GitHub emails about failed runs if *Settings → Notifications → Actions* is on for your account.
 
+**After merging a change to both the code and the format of `published/`:** reboot the app at [share.streamlit.io](https://share.streamlit.io) (⋮ → *Reboot*). It can keep running the old code on the new files. If the old code doesn't recognise the new US price measure, the dashboard shows an error instead of a chart that mixes two measures.
+
 **Run it by hand:** *Actions → Monthly forecast update → Run workflow*, or locally:
 ```powershell
 python -m housing_forecast --set paths.output_dir=published --set tracking.enabled=false run --skip-train

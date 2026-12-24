@@ -33,7 +33,7 @@ from housing_forecast.api.airflow_client import AirflowClient, AirflowError
 from housing_forecast.api.observability import HttpMetrics, Timer, request_id_var, resolve_request_id
 from housing_forecast.api.security import API_CSP, SECURITY_HEADERS, RateLimiter
 from housing_forecast.api.settings import ApiSettings
-from housing_forecast.api.store import ForecastStore, NotFound
+from housing_forecast.api.store import ForecastStore, NotFound, UnsupportedForecast
 from housing_forecast.config import Config, load_config
 
 logger = logging.getLogger(__name__)
@@ -412,6 +412,8 @@ def create_app(
             national = store.national_history(tag, months)
         except NotFound as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        except UnsupportedForecast as exc:
+            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, str(exc)) from exc
         return HistoryResponse(forecast_month=tag, rows=_records(national))
 
     # -------------------------------------------------------------- data quality
