@@ -70,6 +70,7 @@ US_Housing_Forecast/
 ├── .streamlit/config.toml            # Dashboard theme and server settings
 ├── data_sourcing_and_cleaning.ipynb  # Exploratory version of the ingest/clean steps
 ├── TFT.ipynb                         # EDA, interpretation, and plots
+├── AGENTS.md                         # Guide for AI coding agents: architecture, rules, commands
 ├── pyproject.toml                    # Package metadata, dependencies, CLI entry point
 ├── requirements.txt                  # Pinned, tested versions (installs this package in editable mode)
 ├── requirements-publish.txt          # The monthly job's few dependencies (no PyTorch)
@@ -313,7 +314,7 @@ All services share `data/`, `models/`, `outputs/` and `mlruns/` from the host (o
 | Method & path | Auth | Description |
 |---|---|---|
 | `GET /v1/health` | — | Liveness: service status, latest forecast month, whether Airflow is configured |
-| `GET /v1/ready` | — | Readiness: 200 when a champion model and a forecast exist, otherwise 503 |
+| `GET /v1/ready` | — | Readiness: 200 when at least one forecast exists, otherwise 503. Also reports whether a champion model exists, which is optional |
 | `GET /v1/forecasts` | — | Available forecast months |
 | `GET /v1/forecasts/{month}/national` | — | National forecast; `{month}` is `YYYY-MM` or `latest` |
 | `GET /v1/forecasts/{month}/states?state=ca&state=tx` | — | State forecasts, optionally filtered |
