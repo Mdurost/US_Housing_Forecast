@@ -32,7 +32,8 @@ ingest.py -> clean.build_panel -> validation.py -> data/processed/...csv   (coun
 | Data source or merging | `sources:` in the config, `ingest.py`, `clean.py`, `validation.py` |
 | Price definition, model features | `features.py` (`aggregate_to_state`, `fit_features`, `FeatureSpec`) |
 | TFT training, scoring, promotion | `train.py`, `modeling.py`, `evaluate.py`, `calibration.py`, `backtest.py`, `promote.py` |
-| Try a new forecasting method | `experiments/` (see its README); never imported by `src/` |
+| Try a new forecasting method or feature | `experiments/` (see its README); never imported by `src/` |
+| Methods on trial, shown beside the published one | `experiments/shadow.py` (saved to `published/shadow/`), `ForecastStore.comparison`, `methods_figure` in `dashboard/charts.py` |
 | CLI command | `cli.py` (`cmd_*` and `build_parser`) |
 | API endpoint | `api/app.py` (routes), `api/store.py` (file access) |
 | Dashboard | `dashboard/views/` (pages), `charts.py`, `common.py` (cached `fetch`, wording, formatting) |
@@ -59,7 +60,7 @@ Global options (`--set`, `--config`) go **before** the command.
 Don't run these unless asked: `train`, `backtest`, `tune` (slow; want a GPU), `ingest` (downloads, and replaces the processed dataset), `promote` (replaces the champion in `models/`), `run` (does several of these).
 
 ## Rules that are easy to break
-**No PyTorch on the publishing path.** The monthly job installs only `requirements-publish.txt` (no PyTorch, no MLflow). Modules used by `ingest`, `validate`, `accuracy` and the statistical `predict` must not import them at module level. That covers `cli`, `config`, `ingest`, `clean`, `validation`, `features`, `seasonal`, `statistical`, `calibration`, `tables`, `accuracy`, `provenance` and `tracking`. Import heavy packages inside functions, as `cli.py` and `tracking.py` do. Local tests won't catch a mistake, because PyTorch is installed there.
+**No PyTorch on the publishing path.** The monthly job installs only `requirements-publish.txt` (no PyTorch, no MLflow). Modules used by `ingest`, `validate`, `accuracy` and the statistical `predict` must not import them at module level. That covers `cli`, `config`, `ingest`, `clean`, `validation`, `features`, `seasonal`, `statistical`, `calibration`, `tables`, `accuracy`, `provenance` and `tracking`, plus `experiments/shadow.py` and what it imports. LightGBM is installed only in the shadow step, which may fail without stopping the forecast. Import heavy packages inside functions, as `cli.py` and `tracking.py` do. Local tests won't catch a mistake, because PyTorch is installed there.
 
 **The dashboard needs even less.** The live site installs only `dashboard/requirements.txt` and imports `api/store.py`, `config.py` and `provenance.py`. Those three may use only pandas, PyYAML and the standard library, and `api/__init__.py` must keep loading FastAPI lazily.
 

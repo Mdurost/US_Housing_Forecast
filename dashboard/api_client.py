@@ -68,6 +68,11 @@ class ForecastApiClient:
             params["state"] = states
         return self._frame(self._get(f"/history/{tag}/states", params)["rows"])
 
+    def comparison(self, tag: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Forecasts by methods still being tested, and every method's average error at past dates."""
+        body = self._get(f"/forecasts/{tag}/comparison")
+        return self._frame(body["rows"]), pd.DataFrame(body["tests"])
+
     def model(self) -> dict[str, Any]:
         return self._get("/model")
 

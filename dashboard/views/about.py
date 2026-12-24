@@ -18,6 +18,10 @@ seen.
 compared with simple guesses such as "same month last year". The most accurate method is published. Published forecasts
 are also scored once the real prices arrive. See *Model & data quality*.
 
+**Other methods on trial.** *Overview* also compares the published forecast with two other methods: one that lets recent
+growth fade out, and a machine-learning model that uses housing and economic data. They did well on past dates but have
+not proven themselves on new data yet, so they are shown for comparison only.
+
 **How to read the range.** The shaded band shows how far off the method has been in the past. It is set so that at
 least about 80% of actual prices should fall inside. It is an estimate of uncertainty, not a guarantee.
 

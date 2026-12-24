@@ -3,6 +3,8 @@ from dashboard.charts import (
     change_map,
     change_phrase,
     forecast_figure,
+    methods_figure,
+    methods_table,
     outlook,
     seasonal_phrase,
     state_name,
@@ -11,8 +13,10 @@ from dashboard.charts import (
 from dashboard.common import (
     DEFAULT_STATES,
     MONEY,
+    PERCENT,
     PERCENT_CHANGE,
     fetch,
+    fetch_comparison,
     fetch_history,
     missing_history_note,
     money,
@@ -76,6 +80,43 @@ one_history = state_history[state_history["state"] == state] if state_history is
 one_forecast = state_forecasts[state_forecasts["state"] == state]
 st.plotly_chart(forecast_figure(one_history, one_forecast, f"{state_name(state)}: actual and forecast"),
                 use_container_width=True, key="state-chart")
+
+
+# --------------------------------------------------------------- other methods
+def show_other_methods(others, tests) -> None:
+    st.subheader("What do other methods say?")
+    st.markdown("Two other methods are being tested alongside the published forecast. A wide gap between them means the "
+                "outlook is less certain. A small gap proves little, because each is averaged with the published forecast.")
+    area = st.selectbox("Area", ["us", *states], format_func=lambda s: "United States" if s == "us" else state_name(s),
+                        key="methods-area")
+    if area == "us":
+        area_history, published = history, forecast
+    else:
+        area_history = state_history[state_history["state"] == area] if state_history is not None else None
+        published = state_forecasts[state_forecasts["state"] == area]
+    others = others[others["state"] == area]
+    name = "United States" if area == "us" else state_name(area)
+    st.plotly_chart(methods_figure(area_history, published, others, f"{name}: three forecasts compared"),
+                    use_container_width=True, key="methods-chart")
+
+    has_history = area_history is not None and not area_history.empty
+    current = float(area_history.sort_values("date")["median_listing_price"].iloc[-1]) if has_history else None
+    comparison = methods_table(published, others, tests, forecaster or "level_season", area, current)
+    low, high = comparison["Forecast"].min(), comparison["Forecast"].max()
+    st.markdown(f"For {published['date'].max():%B %Y} the methods range from **{money(low)}** to **{money(high)}**.")
+    errors = [c for c in comparison if c.startswith("Error")]
+    st.dataframe(comparison, hide_index=True, use_container_width=True,
+                 column_config={"Forecast": MONEY, "Change %": PERCENT_CHANGE, **dict.fromkeys(errors, PERCENT)})
+    st.caption(f"Errors are how far off each method was, on average, when replayed at past dates "
+               f"({'US price' if area == 'us' else 'average of all states'}, 1 to 12 months ahead). "
+               "*Recent growth, fading out* assumes last year's price growth continues but slows down. *Machine learning* "
+               "(LightGBM) also looks at homes for sale, mortgage rates, unemployment and other data. Both are still on "
+               "trial, so the published forecast remains the main one.")
+
+
+comparison_data = fetch_comparison(tag)
+if comparison_data is not None:
+    show_other_methods(*comparison_data)
 
 # ------------------------------------------------------------------- map + tables
 if state_history is None:

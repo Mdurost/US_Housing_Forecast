@@ -110,6 +110,19 @@ def outputs(config):
         "forecast_month": "2026-07", "generated_at": "2026-08-15T06:00:00Z",
         "model": {"registered_version": "3", "mlflow_run_id": "abc"},
     }))
+    # Other methods' forecasts, saved with the newest forecast only.
+    shadow = config.resolve(config.paths.output_dir) / "shadow"
+    shadow.mkdir()
+    methods = {"fading_trend_average": 0.1, "light_gbm_all_average": 0.2}
+    published = {"ca": [1.5, 2.5], "tx": [3.5, 4.5], "us": [2.5, 3.5]}
+    pd.DataFrame([
+        {"method": method, "state": state, "date": date, "forecast": value + extra, "published_forecast": value}
+        for method, extra in methods.items() for state, values in published.items() for date, value in zip(dates, values)
+    ]).to_csv(shadow / "shadow_forecast_2026-07.csv", index=False)
+    pd.DataFrame([
+        {"period": period, "method": method, "dates": 36, "state_error": error, "us_error": error / 2}
+        for period, error in (("Boom", 6.0), ("Recent", 2.0)) for method in ("level_season", *methods)
+    ]).to_csv(shadow / "shadow_backtest_2026-07.csv", index=False)
     evaluation = config.resolve(config.paths.output_dir) / "evaluation"
     evaluation.mkdir(parents=True)
     (evaluation / "promotion_2026-07.json").write_text(json.dumps({"decision": {"promote": True}}))

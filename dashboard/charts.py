@@ -20,6 +20,9 @@ STATE_NAMES = {
 HISTORY_COLOR = "#2b6cb0"
 FORECAST_COLOR = "#dd6b20"
 BAND_COLOR = "rgba(221, 107, 32, 0.18)"
+OTHER_COLORS = ["#6b46c1", "#2f855a", "#b83280"]
+# Methods run alongside the published one (experiments/shadow.py).
+METHOD_NAMES = {"fading_trend_average": "Recent growth, fading out", "light_gbm_all_average": "Machine learning"}
 
 
 def state_name(code: str) -> str:
@@ -121,6 +124,55 @@ def forecast_figure(history: pd.DataFrame | None, forecast: pd.DataFrame, title:
         yaxis={"tickprefix": "$", "tickformat": ",.0f", "title": None}, xaxis={"title": None},
     )
     return fig
+
+
+def method_name(method: str) -> str:
+    return METHOD_NAMES.get(method, method.replace("_", " ").capitalize())
+
+
+def methods_figure(
+    history: pd.DataFrame | None, published: pd.DataFrame, others: pd.DataFrame, title: str
+) -> go.Figure:
+    """The published forecast with its range, plus a line for each other method (``others``: one area only).
+
+    Only the last two years of history are drawn, so that forecasts close to each other can be told apart.
+    """
+    if history is not None and not history.empty:
+        history = history[history["date"] > history["date"].max() - pd.DateOffset(months=24)]
+    fig = forecast_figure(history, published, title)
+    fig.data[-1].name = "Published forecast"
+    for color, (method, rows) in zip(OTHER_COLORS, others.groupby("method", sort=False)):
+        rows = rows.sort_values("date")
+        dates, values = rows["date"], rows["forecast"]
+        if history is not None and not history.empty:
+            newest = history.sort_values("date").iloc[[-1]]
+            dates, values = pd.concat([newest["date"], dates]), pd.concat([newest["median_listing_price"], values])
+        fig.add_trace(go.Scatter(
+            x=dates, y=values, mode="lines", name=method_name(method), line={"color": color, "width": 2, "dash": "dot"},
+            hovertemplate="%{x|%b %Y}: $%{y:,.0f}<extra>" + method_name(method) + "</extra>",
+        ))
+    fig.update_layout(legend={"yanchor": "top", "y": -0.1})  # too many entries to fit beside the title
+    return fig
+
+
+def methods_table(
+    published: pd.DataFrame, others: pd.DataFrame, tests: pd.DataFrame, published_id: str, area: str, current: float | None
+) -> pd.DataFrame:
+    """One row per method: its last forecast month, change from ``current``, and average past errors."""
+    last = published["date"].max()
+    ends = {published_id: float(published.loc[published["date"] == last, "median_forecast"].iloc[0])}
+    ends.update(others[others["date"] == last].set_index("method")["forecast"].astype(float))
+    errors = tests.pivot(index="method", columns="period", values="us_error" if area == "us" else "state_error")
+    return pd.DataFrame([
+        {
+            "Method": "Published forecast" if method == published_id else method_name(method),
+            "Forecast": value,
+            "Change %": (value / current - 1) * 100 if current else None,
+            "Error, last 3 years": errors["Recent"].get(method) if "Recent" in errors else None,
+            "Error, 2021-22 boom": errors["Boom"].get(method) if "Boom" in errors else None,
+        }
+        for method, value in ends.items()
+    ])
 
 
 def comparison_figure(history: pd.DataFrame | None, forecasts: pd.DataFrame) -> go.Figure:

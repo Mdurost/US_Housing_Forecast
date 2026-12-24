@@ -50,6 +50,10 @@ class FileForecastClient:
         frame = self._read("history", self._read("resolve_tag", tag), months)
         return frame[frame["state"].isin(states)] if states else frame
 
+    def comparison(self, tag: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+        tag = self._read("resolve_tag", tag)
+        return self._read("comparison", tag), self._read("comparison_tests", tag)
+
     def model(self) -> dict[str, Any]:
         card = self._store.champion_card()
         if not card:

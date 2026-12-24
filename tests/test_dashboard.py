@@ -15,6 +15,8 @@ from dashboard.charts import (
     change_phrase,
     comparison_figure,
     forecast_figure,
+    methods_figure,
+    methods_table,
     outlook,
     seasonal_phrase,
     state_name,
@@ -124,6 +126,23 @@ def test_figures_without_history(series):
     assert [t.name for t in comparison.data] == ["California forecast", "Texas forecast"]
 
 
+def test_other_methods_are_compared_with_the_published_forecast(series):
+    history, forecasts = series
+    history, published = history[history.state == "ca"], forecasts[forecasts.state == "ca"]
+    others = pd.DataFrame({"method": ["fading_trend_average"] * 3 + ["brand_new"] * 3, "state": "ca",
+                           "date": list(published["date"]) * 2, "forecast": [102, 107, 115, 99, 98, 97]})
+    fig = methods_figure(history, published, others, "CA")
+    assert [t.name for t in fig.data][3:] == ["Published forecast", "Recent growth, fading out", "Brand new"]
+    assert list(fig.data[4].y) == [100.0, 102, 107, 115]
+
+    tests = pd.DataFrame({"period": ["Recent", "Recent"], "method": ["level_season", "fading_trend_average"],
+                          "state_error": [2.0, 1.9], "us_error": [0.9, 1.0]})
+    table = methods_table(published, others, tests, "level_season", "ca", 100.0).set_index("Method")
+    assert table["Change %"].tolist() == pytest.approx([10.0, 15.0, -3.0])
+    assert table.loc["Published forecast", "Error, last 3 years"] == 2.0
+    assert pd.isna(table.loc["Brand new", "Error, last 3 years"])  # an untested method still shows
+
+
 def test_accuracy_by_horizon():
     table = accuracy_by_horizon({"by_horizon": {"2": {"n": 5, "mape": 3.0}, "1": {"n": 5, "mape": 2.0}}})
     assert table["Months ahead"].tolist() == [1, 2] and table["MAPE %"].tolist() == [2.0, 3.0]
@@ -179,10 +198,16 @@ def test_dashboard_pages_render(live_api):
     assert at.metric[0].value == "$2"  # mean of the fixture's CA and TX history
     assert at.sidebar.selectbox[0].value == "2026-07"
     assert "expected to" in at.info[0].value
-    # National history+forecast chart, single-state lookup chart, and the change map.
-    assert len(_charts(at)) == 3
+    # National history+forecast chart, single-state lookup chart, method comparison, and the change map.
+    assert len(_charts(at)) == 4
     assert [s.value for s in at.subheader][:2] == ["Price history and 12-month forecast", "Look up a state"]
     assert at.selectbox(key="overview-state").value == "ca"
+    methods = next(d.value for d in at.dataframe if "Method" in d.value)
+    assert methods["Method"].tolist() == ["Published forecast", "Recent growth, fading out", "Machine learning"]
+    assert methods["Forecast"].tolist() == pytest.approx([3.5, 3.6, 3.7]) and methods["Error, last 3 years"].eq(1).all()
+    at.selectbox(key="methods-area").set_value("tx").run()
+    methods = next(d.value for d in at.dataframe if "Method" in d.value)
+    assert methods["Forecast"].tolist() == pytest.approx([4.5, 4.6, 4.7]) and methods["Error, last 3 years"].eq(2).all()
 
     at.switch_page("views/states.py").run()
     assert not at.exception, at.exception
@@ -239,6 +264,11 @@ def test_file_client_matches_the_api(api, outputs):
             pd.testing.assert_frame_equal(
                 getattr(files, method)(tag).reset_index(drop=True), getattr(api, method)(tag), check_dtype=False
             )
+        for ours, theirs in zip(files.comparison(tag), api.comparison(tag)):
+            pd.testing.assert_frame_equal(ours, theirs, check_dtype=False)
+    for client in (files, api):
+        with pytest.raises(NotAvailable):
+            client.comparison("2026-06")
     assert files.validation() == api.validation() and files.accuracy() == api.accuracy()
     with pytest.raises(NotAvailable, match="re-run predict"):
         files.state_history("2026-06")
@@ -254,7 +284,7 @@ def test_dashboard_runs_from_files_and_flags_late_updates(outputs, monkeypatch):
     st.cache_resource.clear()
     at = _app().run()
     assert not at.exception, at.exception
-    assert not at.warning and len(_charts(at)) == 3
+    assert not at.warning and len(_charts(at)) == 4
     assert any("Next update expected by September 20, 2026" in c.value for c in at.sidebar.caption)
     monkeypatch.setattr("dashboard.common.today", lambda: dt.date(2026, 9, 21))
     at.run()
@@ -298,7 +328,7 @@ def test_history_window_selector(live_api):
     assert at.session_state["history_months"] == 24
     at.sidebar.radio[0].set_value("All (since 2018)").run()
     assert not at.exception and at.session_state["history_months"] == 600
-    assert len(_charts(at)) == 3
+    assert len(_charts(at)) == 4
 
 
 def test_dashboard_older_forecast_without_history(live_api):
@@ -306,7 +336,7 @@ def test_dashboard_older_forecast_without_history(live_api):
     at = _app().run()
     at.sidebar.selectbox[0].select("2026-06").run()
     assert not at.exception, at.exception
-    assert len(_charts(at)) == 2  # national + state lookup; the change map needs history
+    assert len(_charts(at)) == 2  # national + state lookup; no comparison was saved, and the map needs history
     assert any("only the forecast is charted" in c.value for c in at.caption)
     assert at.metric[0].label == "Forecast for Aug 2026"
 
