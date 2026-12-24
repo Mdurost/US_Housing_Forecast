@@ -32,6 +32,7 @@ US_Housing_Forecast/
 │   ├── app.py                        # Entry point: page setup, sidebar, navigation
 │   ├── views/                        # Pages: overview.py, states.py, quality.py, about.py
 │   ├── charts.py, common.py          # Plotly figures; cached data access and formatting
+│   ├── fresh_code.py                 # Loads new code after an update, without a reboot
 │   ├── file_client.py                # Reads published/ (used by the live site)
 │   ├── api_client.py                 # Reads the FastAPI service instead (self-hosting)
 │   └── requirements.txt, Dockerfile  # Dashboard-only dependencies and image
@@ -281,7 +282,7 @@ This is how the [public site](https://ushousingforecast-rvkmkjaxaztft9odrqgu4i.s
 
 **When something goes wrong:** a failed run publishes nothing, so the site keeps the last good forecast. Once an update is overdue (after the 20th), the dashboard tells visitors. The job also fails on purpose, after publishing, when the month's data still isn't out by the 20th, when published forecasts turn out worse than the `accuracy:` thresholds, or when the shadow forecasts fail. GitHub emails about failed runs if *Settings → Notifications → Actions* is on for your account.
 
-**After merging a change to both the code and the format of `published/`:** reboot the app at [share.streamlit.io](https://share.streamlit.io) (⋮ → *Reboot*). It can keep running the old code on the new files. If the old code doesn't recognise the new US price measure, the dashboard shows an error instead of a chart that mixes two measures.
+**After merging a code change:** the app loads the new code by itself the next time someone opens or uses it ([`dashboard/fresh_code.py`](dashboard/fresh_code.py)). If it still shows an error, reboot it at [share.streamlit.io](https://share.streamlit.io) (⋮ → *Reboot*). If the running code doesn't recognise the US price measure in newer files, the dashboard shows an error instead of a chart that mixes two measures.
 
 **Run it by hand:** *Actions → Monthly forecast update → Run workflow*, or locally:
 ```powershell

@@ -14,6 +14,12 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from dashboard.fresh_code import reload_if_changed
+
+if reload_if_changed():
+    st.cache_data.clear()
+    st.cache_resource.clear()
+
 from dashboard.api_client import ApiUnavailable, NotAvailable
 from dashboard.common import HISTORY_OPTIONS, day_label, fetch, is_overdue, month_label, next_update_due
 
