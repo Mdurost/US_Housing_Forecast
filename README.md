@@ -103,7 +103,7 @@ Average error (MAPE) for state prices 1–12 months ahead, on test years the TFT
 | 2026-02 | **1.7%** | 2.1% | 3.7% | 4.3% |
 
 - **Published method:** replayed monthly from 2023-11 to 2026-10 it averages 2.0% error for states, against 2.4% for "same month last year", and is better at all 36 dates. For the US price it averages 0.9%, against 1.1%. Its range held 95% of actual state prices and 89% of US prices (target: at least 80%), so it is on the cautious side. State errors were about 3.5 times larger in the 2021–2022 boom.
-- **TFT:** `pytorch-forecasting`, trained at the state level with a 36-month encoder and 12-month forecast horizon. Metrics are computed in dollars after the `log1p` target transform is reversed. It currently loses to every baseline, so it is not published.
+- **TFT:** `pytorch-forecasting`, trained at the state level with a 36-month encoder and 12-month forecast horizon. Metrics are computed in dollars after the `log1p` target transform is reversed. It currently loses to every baseline, so it is not published. Its settings were tuned on months that overlap these test years, so its scores are, if anything, flattering.
 - **Interpretability:** Encoder/decoder variable importance and temporal attention are plotted via `interpret_output` / `plot_interpretation`, plus prediction-vs-actual charts by variable.
 - **Forecasts produced:**
   1. **National** — Realtor.com's US median listing price, forecast from its own history.
@@ -455,6 +455,7 @@ TFT was chosen because it natively handles multiple series (states), static and 
 - `QuantileLoss` (quantiles 0.02–0.98) with the **Ranger** optimizer and `reduce_on_plateau_patience=4`.
 - Early stopping on `val_loss` (patience 10, `min_delta=1e-4`); `ModelCheckpoint` keeps only the best epoch.
 - Hyperparameters were selected with Optuna (`TPESampler`, `HyperbandPruner`, 40 epochs/trial, up to 100 trials / 6 h) seeded by a Lightning learning-rate finder. Study `tft_housing_v2` is persisted in `data/studies/tft_optuna.db`; the location is defined once via `OPTUNA_STORAGE` in the seed cell and shared by the tuning and review cells.
+- That study compared settings on the newest 12 months at the time, which overlap the test years above. `housing-forecast tune` now hides every month that `train` and `backtest` score (the newest 21 by default) and compares settings on the 12 months before them. It starts a new study, `tft_housing_v3`, and refuses to resume one that used different months. Until the TFT is re-tuned, its settings are still the old ones.
 - Random seeds fixed to `1` across Python, NumPy, PyTorch, and Lightning.
 
 ## Configuration / Parameters

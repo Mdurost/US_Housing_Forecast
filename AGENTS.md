@@ -67,7 +67,7 @@ Don't run these unless asked: `train`, `backtest`, `tune` (slow; want a GPU), `i
 **No looking ahead.** Anything learned from data uses only what was known at the time:
 - Replays in `statistical.py` use prices up to each past date, and only errors already known by then.
 - `fit_features` learns dropped columns and medians from training months only. Inference reuses the saved `FeatureSpec`; never refit it.
-- The TFT's test year is scored once and never used for training, early stopping or calibration.
+- The TFT's test year is scored once and never used for tuning, training, early stopping or calibration. `tune` also hides the backtest's test years.
 
 **One price definition at a time.** The default `features.aggregation: official` uses Realtor.com's own medians. `official_state_price` and `official_us_price` are targets, never model inputs. The US price is forecast from its own history, not averaged from states. `listing_weighted` and `mean` remain only so older forecasts and models are scored on the prices they were built on, so don't remove them.
 
