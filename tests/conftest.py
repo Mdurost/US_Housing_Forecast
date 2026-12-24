@@ -123,6 +123,11 @@ def outputs(config):
         {"period": period, "method": method, "dates": 36, "state_error": error, "us_error": error / 2}
         for period, error in (("Boom", 6.0), ("Recent", 2.0)) for method in ("level_season", *methods)
     ]).to_csv(shadow / "shadow_backtest_2026-07.csv", index=False)
+    # Deliberately not today's recipe, so tests can tell that the saved one is used.
+    (shadow / "shadow_methods_2026-07.json").write_text(json.dumps({"light_gbm_all_average": {"parts": [
+        {"id": "level_season", "weight": 0.75},
+        {"id": "light_gbm_all", "weight": 0.25, "algorithm": "LightGBM"},
+    ]}}))
     evaluation = config.resolve(config.paths.output_dir) / "evaluation"
     evaluation.mkdir(parents=True)
     (evaluation / "promotion_2026-07.json").write_text(json.dumps({"decision": {"promote": True}}))

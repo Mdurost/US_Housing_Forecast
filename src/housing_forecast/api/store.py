@@ -124,6 +124,13 @@ class ForecastStore:
         """Average % error of those methods and the published one at past forecast dates, by market period."""
         return self._cached(self.shadow_dir / f"shadow_backtest_{tag}.csv", pd.read_csv)
 
+    def comparison_methods(self, tag: str) -> dict[str, Any]:
+        """What each of those methods is made of; empty for months saved before this was recorded."""
+        try:
+            return self._json(self.shadow_dir / f"shadow_methods_{tag}.json")
+        except NotFound:
+            return {}
+
     def method(self, tag: str) -> dict[str, Any]:
         """How a forecast was made and tested; empty for forecasts saved before this was recorded."""
         metadata = self.forecast_metadata(tag)

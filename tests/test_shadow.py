@@ -1,5 +1,6 @@
 """Shadow forecasts sit beside the published ones and are scored only on months that have happened."""
 
+import json
 import subprocess
 import sys
 
@@ -39,6 +40,11 @@ def test_shadow_is_saved_beside_the_published_forecast_and_scored_later(raw_pane
         assert not np.allclose(rows["forecast"], rows["published_forecast"])
     backtest = pd.read_csv(next(directory.glob("shadow_backtest_*.csv")))
     assert {"level_season", *methods} <= set(backtest["method"])
+
+    recipes = json.loads(next(directory.glob("shadow_methods_*.json")).read_text())
+    assert list(recipes) == methods
+    assert all(sum(part["weight"] for part in recipe["parts"]) == 1 for recipe in recipes.values())
+    assert [p.get("algorithm") for r in recipes.values() for p in r["parts"]] == [None, None, None, "LightGBM"]
 
     scores = _predict(raw_panel, config, 0, tmp_path)
     scores = scores[scores["method"] == methods[0]].set_index(["area", "months_ahead"])

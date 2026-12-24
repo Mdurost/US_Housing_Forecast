@@ -15,6 +15,7 @@ from dashboard.charts import (
     change_phrase,
     comparison_figure,
     forecast_figure,
+    method_labels,
     methods_figure,
     methods_table,
     outlook,
@@ -131,16 +132,29 @@ def test_other_methods_are_compared_with_the_published_forecast(series):
     history, published = history[history.state == "ca"], forecasts[forecasts.state == "ca"]
     others = pd.DataFrame({"method": ["fading_trend_average"] * 3 + ["brand_new"] * 3, "state": "ca",
                            "date": list(published["date"]) * 2, "forecast": [102, 107, 115, 99, 98, 97]})
-    fig = methods_figure(history, published, others, "CA")
+    labels = method_labels(others, {}, "level_season")
+    fig = methods_figure(history, published, others, labels, "CA")
     assert [t.name for t in fig.data][3:] == ["Published forecast", "Recent growth, fading out", "Brand new"]
     assert list(fig.data[4].y) == [100.0, 102, 107, 115]
 
     tests = pd.DataFrame({"period": ["Recent", "Recent"], "method": ["level_season", "fading_trend_average"],
                           "state_error": [2.0, 1.9], "us_error": [0.9, 1.0]})
-    table = methods_table(published, others, tests, "level_season", "ca", 100.0).set_index("Method")
+    table = methods_table(published, others, tests, labels, "level_season", "ca", 100.0).set_index("Method")
     assert table["Change %"].tolist() == pytest.approx([10.0, 15.0, -3.0])
     assert table.loc["Published forecast", "Error, last 3 years"] == 2.0
     assert pd.isna(table.loc["Brand new", "Error, last 3 years"])  # an untested method still shows
+
+
+def test_machine_learning_label_says_what_it_is_averaged_from():
+    others = pd.DataFrame({"method": ["fading_trend_average", "light_gbm_all_average"]})
+    labels = method_labels(others, {}, "level_season")  # saved before recipes were
+    assert list(labels.values()) == ["Recent growth, fading out", "Machine learning (50% published + 50% LightGBM)"]
+    saved = {"light_gbm_all_average": {"parts": [
+        {"id": "level_season", "weight": 0.75}, {"id": "new", "weight": 0.25, "algorithm": "NewML"}]}}
+    assert method_labels(others, saved, "level_season")["light_gbm_all_average"] == \
+        "Machine learning (75% published + 25% NewML)"
+    # Another method was published that month, so the other part isn't the published forecast.
+    assert "(75% level season + 25% NewML)" in method_labels(others, saved, "seasonal_naive")["light_gbm_all_average"]
 
 
 def test_accuracy_by_horizon():
@@ -203,7 +217,8 @@ def test_dashboard_pages_render(live_api):
     assert [s.value for s in at.subheader][:2] == ["Price history and 12-month forecast", "Look up a state"]
     assert at.selectbox(key="overview-state").value == "ca"
     methods = next(d.value for d in at.dataframe if "Method" in d.value)
-    assert methods["Method"].tolist() == ["Published forecast", "Recent growth, fading out", "Machine learning"]
+    assert methods["Method"].tolist() == ["Published forecast", "Recent growth, fading out",
+                                          "Machine learning (75% published + 25% LightGBM)"]  # as saved in the fixture
     assert methods["Forecast"].tolist() == pytest.approx([3.5, 3.6, 3.7]) and methods["Error, last 3 years"].eq(1).all()
     at.selectbox(key="methods-area").set_value("tx").run()
     methods = next(d.value for d in at.dataframe if "Method" in d.value)
@@ -264,8 +279,10 @@ def test_file_client_matches_the_api(api, outputs):
             pd.testing.assert_frame_equal(
                 getattr(files, method)(tag).reset_index(drop=True), getattr(api, method)(tag), check_dtype=False
             )
-        for ours, theirs in zip(files.comparison(tag), api.comparison(tag)):
-            pd.testing.assert_frame_equal(ours, theirs, check_dtype=False)
+        ours, theirs = files.comparison(tag), api.comparison(tag)
+        for i in range(2):
+            pd.testing.assert_frame_equal(ours[i], theirs[i], check_dtype=False)
+        assert ours[2] == theirs[2] and ours[2]["light_gbm_all_average"]["parts"][1]["weight"] == 0.25
     for client in (files, api):
         with pytest.raises(NotAvailable):
             client.comparison("2026-06")

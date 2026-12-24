@@ -324,7 +324,7 @@ All services share `data/`, `models/`, `outputs/` and `mlruns/` from the host (o
 | `GET /v1/forecasts` | — | Available forecast months |
 | `GET /v1/forecasts/{month}/national` | — | National forecast; `{month}` is `YYYY-MM` or `latest` |
 | `GET /v1/forecasts/{month}/states?state=ca&state=tx` | — | State forecasts, optionally filtered |
-| `GET /v1/forecasts/{month}/comparison` | — | Methods on trial beside the published forecast, and each one's past errors. Only for months with shadow forecasts, which the Docker setup doesn't make |
+| `GET /v1/forecasts/{month}/comparison` | — | Methods on trial beside the published forecast, and each one's past errors and what it is made of. Only for months with shadow forecasts, which the Docker setup doesn't make |
 | `GET /v1/history/{month}/national?months=60` | — | Actual national prices the forecast was built from |
 | `GET /v1/history/{month}/states?state=ca&months=60` | — | Actual state prices the forecast was built from |
 | `GET /v1/model` | — | Champion model card (data hash, git commit, holdout metrics, MLflow run) |
@@ -383,7 +383,7 @@ Alert rules ([`monitoring/prometheus/alerts.yml`](monitoring/prometheus/alerts.y
 
 ### Dashboard
 A public, read-only [Streamlit](https://streamlit.io) app for first-time home buyers, live at **<https://ushousingforecast-rvkmkjaxaztft9odrqgu4i.streamlit.app/>**. It reads the files in `published/`, or the API when `HOUSING_FORECAST_API_URL` is set, so it needs no PyTorch and no secrets. Pages:
-- **Overview:** typical US listing price today vs. in 12 months, an 80% likely range, a plain-language summary, a history-plus-forecast chart, a single-state lookup, a comparison with two methods on trial, a US map of expected changes by state, and the biggest expected increases and decreases.
+- **Overview:** typical US listing price today vs. in 12 months, an 80% likely range, a plain-language summary, a history-plus-forecast chart, a single-state lookup, a comparison with two methods on trial (the machine-learning one is labelled with its mix), a US map of expected changes by state, and the biggest expected increases and decreases.
 - **Compare states:** choose up to 8 states to compare on one chart; per-state charts with ranges; a table of all states; CSV download.
 - **Model & data quality:** model version and holdout accuracy, how accurate past forecasts have been (average error by months ahead, range coverage, bias), and the latest data checks.
 - **About:** method, how to read the range, limitations and disclaimer.

@@ -23,6 +23,7 @@ from housing_forecast.statistical import LABELS, LEVEL_SEASON, _mape, _methods, 
 
 logger = logging.getLogger(__name__)
 
+OWN_WEIGHT = 0.5  # a method's share when averaged with "level + season"
 BOOM_END = pd.Timestamp("2022-12-01")  # last forecast date counted as the price boom
 
 
@@ -69,7 +70,9 @@ def score(raw: pd.DataFrame, config: Config, only: list[str] | None = None) -> p
     for name, method in chosen.items():
         # Averaging log errors is the same as averaging the two log forecasts.
         labels[f"{name}_average"] = f"Average: {method.label} and published"
-        errors[f"{name}_average"] = tuple((a + b) / 2 for a, b in zip(errors[name], errors[LEVEL_SEASON]))
+        errors[f"{name}_average"] = tuple(
+            OWN_WEIGHT * a + (1 - OWN_WEIGHT) * b for a, b in zip(errors[name], errors[LEVEL_SEASON])
+        )
 
     by_date = {name: _mape(e[0], axis=(1, 2)) for name, e in errors.items()}
     rows = []
