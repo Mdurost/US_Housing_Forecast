@@ -22,6 +22,10 @@ class NotFound(LookupError):
     pass
 
 
+class UnsupportedForecast(RuntimeError):
+    """The saved forecast uses a format this code doesn't know, usually because the code is outdated."""
+
+
 class ForecastStore:
     def __init__(self, config: Config):
         self.config = config
@@ -93,6 +97,12 @@ class ForecastStore:
         weighting = self.method(tag).get("national_weighting")
         if weighting == OFFICIAL:
             return self._history("national", tag, months)
+        # Guessing would chart history and forecast on different price measures. None = older forecasts.
+        if weighting not in (None, "listings", "equal"):
+            raise UnsupportedForecast(
+                f"Forecast {tag} uses an unknown US price measure {weighting!r}. The app is probably running "
+                "older code than its data; restart it."
+            )
         frame = self.history(tag, months)
         weights = pd.Series(1.0, index=frame.index)
         if weighting == "listings" and "listing_weight" in frame:

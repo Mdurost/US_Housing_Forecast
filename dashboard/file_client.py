@@ -8,13 +8,13 @@ from typing import Any
 
 import pandas as pd
 
-from dashboard.api_client import NotAvailable
+from dashboard.api_client import ApiUnavailable, NotAvailable
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from housing_forecast.api.store import ForecastStore, NotFound
+from housing_forecast.api.store import ForecastStore, NotFound, UnsupportedForecast
 from housing_forecast.config import load_config
 
 
@@ -29,6 +29,8 @@ class FileForecastClient:
             return getattr(self._store, method)(*args)
         except NotFound as exc:
             raise NotAvailable(str(exc)) from exc
+        except UnsupportedForecast as exc:
+            raise ApiUnavailable(str(exc)) from exc
 
     def forecast_months(self) -> list[str]:
         return self._store.tags()

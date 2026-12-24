@@ -263,6 +263,27 @@ def test_dashboard_runs_from_files_and_flags_late_updates(outputs, monkeypatch):
     st.cache_resource.clear()
 
 
+def test_unknown_us_price_measure_is_an_error_not_a_wrong_chart(api, outputs, monkeypatch):
+    """Outdated code reading newer files must not chart history and forecast on different measures."""
+    directory = outputs.resolve(outputs.paths.output_dir)
+    metadata = directory / "forecasts" / "forecast_metadata_2026-07.json"
+    metadata.write_text(json.dumps({"forecast_month": "2026-07", "model": {}, "national_weighting": "future"}))
+    for client in (api, FileForecastClient(str(directory))):
+        with pytest.raises(ApiUnavailable, match="unknown US price measure 'future'"):
+            client.national_history("2026-07")
+
+    monkeypatch.delenv("HOUSING_FORECAST_API_URL", raising=False)
+    monkeypatch.setenv("HOUSING_FORECAST_DATA_DIR", str(directory))
+    monkeypatch.setattr("dashboard.common.today", lambda: dt.date(2026, 8, 25))
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    at = _app().run()
+    assert not at.exception, at.exception
+    assert "restart it" in at.error[0].value and not _charts(at)
+    st.cache_data.clear()
+    st.cache_resource.clear()
+
+
 def test_next_update_due_crosses_the_year_end(monkeypatch):
     assert next_update_due("2026-11") == dt.date(2027, 1, 20)
     monkeypatch.setattr("dashboard.common.today", lambda: dt.date(2026, 12, 31))
